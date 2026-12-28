@@ -41,6 +41,9 @@ engine running, the car does not send the engine speed, and nothing is drawn.
   whose bar does not move.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
+- **Area test**: for a parked car, to find out where the HUD's other drawing areas are. Each ticked one shows its number
+  and a frame along its edges, while the engine speed is shown. The log has the size and the refusals of each. Untick
+  them before a route; a restart of iDrive unticks them too.
 
 ![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)
 
@@ -145,6 +148,7 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 |---|---|
 | `hud.hpp`, `dial.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
 | `draw_guard.hpp` | the draw guard |
+| `area_test.hpp` | what HUD settings > Area test draws |
 | `main.cpp` | the service on the head unit: MOST client, threads, files and log |
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |
 | `codes.hpp`, `ram_files.h` | status codes and file names both parts share |

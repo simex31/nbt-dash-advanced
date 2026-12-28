@@ -702,6 +702,76 @@ void dial() {
     }
 }
 
+// HUD settings > Area test: number and frame into both areas of a pair, inside the size the cluster gives; its refusals
+// leave the rpm alone; nothing of it stays
+void areaTest() {
+    hud::World w = up(); w.gear = 8;
+    for (int i = 0; i < hud::kTestAreas; ++i) for (int kind = 0; kind < 3; ++kind) {   // a size, no answer to it, all refused
+        Lines log; Sent out; hud::Options o = drawing(); o.barAck = true; o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0; size_t seen = 0;
+        const hud::TestArea& area = hud::testArea(i);
+        const int width = kind ? area.w : 180, height = kind ? area.h : 60;
+        size_t polygons = 0;
+        for (; t < 20000; t += 20) {
+            if (t == 3000) a.setTest(i, true);
+            if (t == 12000) a.setTest(i, false);
+            if (t % 100 == 0) a.take(rpm(1000 + int(t / 20)), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                const hud::Out& c = out.v[seen];
+                const bool ours = c.data.size() > 1 && hud::testOf(c.data[1]) == i;
+                if (c.fkt == 0x21D && ours) {
+                    ++polygons;
+                    CHECK(c.op == hud::kOpStartResultAck && c.data.size() == 6u + 4u * c.data[5]);
+                    for (size_t p = 6; p + 3 < c.data.size(); p += 4)
+                        CHECK(((c.data[p] << 8) | c.data[p + 1]) < width && ((c.data[p + 2] << 8) | c.data[p + 3]) < height);
+                }
+                if (c.fkt == 0xC04) {
+                    if (kind == 1) continue;
+                    hud::In m = answer(c);
+                    if (kind == 2) m.op = hud::kOpErrorAck;
+                    else { hud::put16(m.data, 180); hud::put16(m.data, 60); }
+                    a.take(m, t + 5);
+                } else a.take(answer(c, kind == 2 && ours && c.fkt != 0x204 ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
+            }
+            if (t == 11000) {
+                CHECK(polygons >= 2 * 5 && polygons % 2 == 0);
+                CHECK(out.last(0x204, area.a) > out.last(0x21D, area.a) && out.v[out.last(0x204, area.b)].data[2] == 1);
+            }
+        }
+        CHECK(a.state() == hud::App::kDrawing && a.gearDrawn() && a.terminal().foreign() == 0 && a.terminal().errors() == 0);
+        CHECK(log.has("ticked") && log.has("commands confirmed") && log.has(kind ? "a guess, no size heard" : "180 x 60 (the cluster's size)"));
+        CHECK(log.has(" refused 21D") == (kind == 2));
+        CHECK(out.last(0x220, area.a) > out.last(0x21D, area.a) && out.last(0x220, area.b) > out.last(0x21D, area.b));
+        CHECK(out.v[out.last(0x204, area.a)].data[2] == (area.a == 0x0A ? 1 : 0));
+    }
+    {   // all three at once on the car's bus, then a stop: the queue has room, and the areas are emptied
+        Lines log; SlowSent out; hud::Options o = drawing(); o.gear = 'C';
+        hud::App a(o, out, log); long long t = 0;
+        for (int i = 0; i < hud::kTestAreas; ++i) a.setTest(i, true);
+        for (; t < 20000; t += 5) {
+            if (t % 15 == 0 && out.queued) --out.queued;
+            if (t % 100 == 0) a.take(rpm(800 + int(t % 3000)), t);
+            if (t % 20 == 0) a.step(w, t);
+        }
+        hud::World stop = w; stop.stop = true;
+        a.step(stop, t);
+        printf("three area tests: at most %u waiting\n", out.most);
+        CHECK(out.most < 100 && a.state() == hud::App::kStopped);
+        for (int i = 0; i < hud::kTestAreas; ++i) {
+            CHECK(out.last(0x21D, hud::testArea(i).a) >= 0 && out.last(0x21D, hud::testArea(i).b) >= 0);
+            CHECK(out.last(0x220, hud::testArea(i).a) > out.last(0x21D, hud::testArea(i).a));
+            CHECK(out.v[out.last(0x204, hud::testArea(i).a)].data[2] == 0);
+        }
+    }
+    for (int i = 0; i < hud::kTestAreas; ++i)                          // a low row, a tiny area: still inside
+        for (int h = 16; h <= 200; h += 23) {
+            const std::vector<hud::Shape> s = hud::testShapes(i, 40, h);
+            for (size_t n = 0; n < s.size(); ++n) for (size_t k = 0; k < s[n].size(); ++k)
+                CHECK(s[n][k].x >= 0 && s[n][k].x < 40 && s[n][k].y >= 0 && s[n][k].y < h);
+        }
+}
+
 // a bus that takes 200 ms a command: the newest rpm goes out, old ones do not pile up, and hiding is never crowded out
 void slowBus() {
     Lines log; SlowSent out;
@@ -1045,6 +1115,7 @@ int main() {
     gears();
     dial();
     slowBus();
+    areaTest();
     othersDraw();
     refused();
     staleAndDown();

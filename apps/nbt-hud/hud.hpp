@@ -24,6 +24,7 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include "apps/nbt-hud/area_test.hpp"
 #include "apps/nbt-hud/bar_rpm.hpp"
 #include "apps/nbt-hud/codes.hpp"
 #include "apps/nbt-hud/dial.hpp"
@@ -267,6 +268,9 @@ public:
                  firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0), startsRefused_(false) {
         memset(pend_, 0, sizeof pend_);
         memset(barMs_, 0, sizeof barMs_);
+        memset(testAcks_, 0, sizeof testAcks_);
+        memset(testErrors_, 0, sizeof testErrors_);
+        memset(testSize_, 0, sizeof testSize_);
         lastAnswer_.fkt = 0;
     }
 
@@ -317,6 +321,15 @@ public:
             log.line(line);
             return;
         }
+        const int test = ofTest(m);
+        if (m.op == kOpErrorAck && test >= 0) {          // says nothing about the rpm's fields
+            if (!match(m, now, true) || ++testErrors_[test] > 12) return;
+            char line[120];
+            snprintf(line, sizeof line, "area test %d: area %02X refused %03X: %02X %02X %02X %02X", test + 1, byteAt(m, 1),
+                     m.fkt, byteAt(m, 0), byteAt(m, 1), byteAt(m, 2), byteAt(m, 3));
+            log.line(line);
+            return;
+        }
         if (m.op == kOpErrorAck) {
             if (match(m, now, true)) {
                 ++errors_;
@@ -334,6 +347,11 @@ public:
         if (now - lastAnswerMs_ < 100 && m.fkt == lastAnswer_.fkt && m.data == lastAnswer_.data) return;
         lastAnswer_ = m; lastAnswerMs_ = now;
         if (match(m, now)) {
+            if (test >= 0) {
+                ++testAcks_[test];
+                if (m.fkt == kImageGetSize) heardSize(m, log);
+                return;
+            }
             ++acks_; streak_ = 0; lastAckMs_ = now;
             if (m.fkt == 0x227) ourBar(now);
             if (m.fkt == 0x227 && barStarts_ && ++barConfirmed_ == 10)   // a few may be nbt_cluster's own bars
@@ -373,10 +391,36 @@ public:
     unsigned errors() const { return errors_; }
     unsigned shapeErrors() const { return shapeErrors_; }   // our polygons and swaps the cluster refused
     unsigned foreign() const { return foreign_; }
+    // HUD settings > Area test (area_test.hpp)
+    enum { kImageGetSize = 0xC04 };
+    unsigned testAcks(int i) const { return testAcks_[i]; }
+    unsigned testErrors(int i) const { return testErrors_[i]; }
+    void forgetTest(int i) { testAcks_[i] = testErrors_[i] = 0; }
+    bool testSize(int i, int& w, int& h) const {
+        if (!testSize_[i][0]) return false;
+        w = testSize_[i][0]; h = testSize_[i][1];
+        return true;
+    }
     unsigned sentCount() const { return sent_; }
 
 private:
     struct Pending { uint16_t fkt; uint8_t inst0, inst1; long long ms; bool used, valid, start; };
+    // an answer about a test area. 09, 0A and 0B are shown with the rpm's fields too (kSubs): that is no test
+    static int ofTest(const In& m) {
+        if (m.data.size() < 2 || m.data[0] || (m.fkt == 0x204 && m.data[1] >= 0x09 && m.data[1] <= 0x0B)) return -1;
+        return testOf(m.data[1]);
+    }
+    // [area] and the width and height; a 7-byte answer has one byte more before them (nbt_cluster, cluster_detect.hpp)
+    void heardSize(const In& m, Log& log) {
+        const size_t at = m.data.size() >= 7 ? 3 : 2;
+        if (m.data.size() < at + 4) return;
+        const int w = int(byteAt(m, at) << 8 | byteAt(m, at + 1)), h = int(byteAt(m, at + 2) << 8 | byteAt(m, at + 3));
+        const int i = testOf(m.data[1]);
+        char line[80];
+        snprintf(line, sizeof line, "area test %d: area %02X is %d x %d", i + 1, m.data[1], w, h);
+        log.line(line);
+        if (w >= 16 && h >= 16 && w <= 2000 && h <= 2000) { testSize_[i][0] = w; testSize_[i][1] = h; }
+    }
     enum { kNoSuchOp = 0x04 };
     static bool isShape(uint16_t fkt) { return fkt == 0x21D || fkt == 0x20E; }
     bool startedLately(uint16_t fkt, long long now) const {
@@ -429,6 +473,8 @@ private:
     long long firstShapeMs_;             // when a shape first went out as a Start, -1 never
     unsigned shapesConfirmed_, shapeErrors_;
     bool startsRefused_;
+    unsigned testAcks_[kTestAreas], testErrors_[kTestAreas];
+    int testSize_[kTestAreas][2];
 };
 
 // ---- the F15's fields ----------------------------------------------------------------------------------------------
@@ -504,6 +550,8 @@ inline Out swap(uint16_t kombi, unsigned from, unsigned to, bool ack) {
     if (!ack) m.op = kOpStart;
     return m;
 }
+// how large an area is, asked as nbt_cluster does
+inline Out askSize(uint16_t kombi, unsigned area) { return style(kombi, Terminal::kImageGetSize, area, 1); }
 inline Out getEngineSpeed(uint16_t to) {
     Out m;
     m.dst = to; m.fblock = kVehicle; m.inst = 0; m.fkt = kEngineSpeed2; m.op = kOpGet; m.tx = 0; m.varTag = 1;
@@ -534,6 +582,8 @@ public:
            kDialEveryMs = 300,   // the dial, once what was sent before is out: about 11 commands of 15 ms
            kDialErrors = 2,      // so many refused shapes: the bar comes back
            kGearAfterMs = 1000,  // the gear is drawn this long after the fields were shown, not in the same burst
+           kSizeMs = 1500,       // the area test waits so long for an area's size
+           kTestSumMs = 3000,    // and counts the answers so long after its drawing
            kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
     // whether the cluster carries out what we send: a HUD it does not know may leave every command unanswered
     enum Answer { kAwaited, kAnswered, kNoAnswer };
@@ -546,6 +596,7 @@ public:
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
           confirmed_(false), redraw_(false) {
+        for (int i = 0; i < kTestAreas; ++i) { const Test none = {false, false, false, false, 0}; test_[i] = none; }
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
                  o.draw ? "draw the rpm in the HUD" : "HUD rpm off (nothing is sent)",
@@ -591,6 +642,15 @@ public:
         if (rpm == o_.maxRpm) return;
         o_.maxRpm = rpm;
         char line[48]; snprintf(line, sizeof line, "full bar at %d rpm", rpm); log_.line(line);
+    }
+
+    // HUD settings > Area test: one of its checkboxes
+    void setTest(int i, bool on) {
+        if (on == test_[i].on) return;
+        test_[i].on = on;
+        char line[80];
+        snprintf(line, sizeof line, "area test %d (areas %02X and %02X): %s", i + 1, testArea(i).a, testArea(i).b, on ? "ticked" : "unticked");
+        log_.line(line);
     }
 
     // the installed service's draw guard (draw_guard.hpp): asked before the HUD is first written to in a run
@@ -739,6 +799,67 @@ private:
         if (o_.guidanceActive) { send(guidance(k, true), now); guidanceOn_ = true; }
         shown_ = true; shownRpm_.clear(); shownBar_ = -1; lastRefresh_ = now; lastDraw_ = -1;
         routeText_ = false; drawn_ = 0; shownAt_ = now;
+        for (int i = 0; i < kTestAreas; ++i) { test_[i].asked = test_[i].drawn = false; }
+    }
+    void send2(const Out& a, const Out& b, long long now) { send(a, now); send(b, now); }
+    void showTest(int i, bool on, long long now) {
+        const TestArea& t = testArea(i);
+        send2(visible(term_.kombi(), t.a, on), visible(term_.kombi(), t.b, on), now);
+    }
+    void eraseTest(int i, long long now) {
+        const TestArea& t = testArea(i);
+        send2(clear(term_.kombi(), t.a), clear(term_.kombi(), t.b), now);
+        const unsigned both[] = {t.a, t.b};
+        for (int n = 0; n < 2; ++n)                 // those among kSubs stay visible, as before the test
+            if (both[n] < 0x09 || both[n] > 0x0B) send(visible(term_.kombi(), both[n], false), now);
+        test_[i].asked = test_[i].drawn = false;
+    }
+    void eraseTests(long long now) { for (int i = 0; i < kTestAreas; ++i) if (test_[i].drawn) eraseTest(i, now); }
+    // one step of one test, with the send queue empty: the size asked, then the same drawing into both areas of the pair,
+    // whichever of them is seen, then what the cluster said to it. True when something was sent
+    bool testStep(long long now) {
+        for (int i = 0; i < kTestAreas; ++i) {
+            Test& s = test_[i];
+            const TestArea& t = testArea(i);
+            const uint16_t k = term_.kombi();
+            char line[120];
+            if (!s.on) {
+                if (s.drawn) { eraseTest(i, now); return true; }
+                s.asked = false;
+                continue;
+            }
+            if (term_.othersDrewOnceSince(now - kNoticeMs)) continue;
+            if (!s.asked) {
+                term_.forgetTest(i);
+                send2(askSize(k, t.a), askSize(k, t.b), now);
+                s.asked = true; s.ms = now;
+                return true;
+            }
+            int w = t.w, h = t.h;
+            const bool known = term_.testSize(i, w, h);
+            if (!s.drawn) {
+                if (!known && now - s.ms < kSizeMs) continue;
+                const std::vector<Shape> shapes = testShapes(i, w, h);
+                for (int half = 0; half < 2; ++half) {
+                    const unsigned area = half ? t.b : t.a;
+                    send(clear(k, area), now);
+                    send(style(k, 0x219, area, 0), now); send(style(k, 0x21B, area, 4), now);
+                    for (size_t n = 0; n < shapes.size(); ++n) send(polygon(k, area, unsigned(n), shapes[n], true), now);
+                }
+                showTest(i, true, now);
+                s.drawn = true; s.summed = false; s.ms = now;
+                snprintf(line, sizeof line, "area test %d: number %d and a frame of %d x %d (%s) sent into %02X and %02X", i + 1,
+                         i + 1, w, h, known ? "the cluster's size" : "a guess, no size heard", t.a, t.b);
+                log_.line(line);
+                return true;
+            }
+            if (!s.summed && now - s.ms >= kTestSumMs) {
+                s.summed = true;
+                snprintf(line, sizeof line, "area test %d: %u commands confirmed, %u refused", i + 1, term_.testAcks(i), term_.testErrors(i));
+                log_.line(line);
+            }
+        }
+        return false;
     }
     void heardGear(int number) {
         if (number == gearSeen_) return;
@@ -848,6 +969,7 @@ private:
     void letGo(long long now) {
         if (guidanceOn_) log_.line("route guidance active stays: someone else draws");
         guidanceOn_ = false; shown_ = false; routeText_ = false; drawn_ = 0; redraw_ = false;
+        eraseTests(now);
         hideBar(false, now);                        // their bar, which we had hidden for the dial; draws nothing
         log_.line("HUD fields left to who draws now");
     }
@@ -858,6 +980,7 @@ private:
         send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
         if (routeText_ || !shownStreet_.empty()) { send(textUtf16(k, kF15.street, ""), now); routeText_ = false; }
         eraseGear(now);
+        eraseTests(now);
         send(bar(k, kF15.bar, 0, confirmed_), now);
         send(visible(k, kF15.street, false), now);
         subs(false, now);
@@ -881,6 +1004,7 @@ private:
         if (sink_.waiting()) return;
         const uint16_t k = term_.kombi();
         chooseForm();
+        if (testStep(now)) { lastDraw_ = now; return; }
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
             send(visible(k, kF15.area, true), now);
             send(visible(k, kF15.dist, true), now);
@@ -888,6 +1012,7 @@ private:
             if (!shownStreet_.empty()) send(visible(k, kF15.street, true), now);
             subs(true, now);
             if (drawn_) send(visible(k, kF15.drawB, true), now);
+            for (int i = 0; i < kTestAreas; ++i) if (test_[i].drawn) showTest(i, true, now);
             shownRpm_.clear(); shownBar_ = -1;
             lastRefresh_ = now;
         }
@@ -963,6 +1088,8 @@ private:
     bool barHidden_;                                // BMW's bar is hidden: the dial stands there
     unsigned errorsBefore_;
     bool confirmed_, redraw_;                       // chooseForm()
+    struct Test { bool on, asked, drawn, summed; long long ms; };
+    Test test_[kTestAreas];                         // HUD settings > Area test
 };
 
 }

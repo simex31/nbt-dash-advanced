@@ -31,6 +31,7 @@
 #define NBTHUD_PAGE_BAR_ACK NBTHUD_BAR_ACK
 #define NBTHUD_PAGE_GEAR NBTHUD_GEAR
 #define NBTHUD_PAGE_BAR_RPM NBTHUD_BAR_RPM
+#define NBTHUD_PAGE_AREA RAM3_NBTHUD_AREA
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
 #define NBTHUD_PAGE_GEAR_AFTER_MS 5000
 #endif
@@ -61,6 +62,11 @@ public:
         for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
             options_.onAction(hud_page::OptionIds::bar_rpm_pick + i, kBarRpmPick + i);
         options_.onAction(hud_page::OptionIds::bar_ack, kBarAck);
+        options_.onShown(hud_page::OptionIds::areas, kAreas);
+        for (unsigned i = 0; i < unsigned(hud_page::OptionIds::area_count); ++i) {
+            options_.onAction(hud_page::OptionIds::area_pick + i, kAreaPick + i);
+            unlink(areaFile(i));                 // a test ends with iDrive's next start
+        }
         unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
@@ -138,7 +144,13 @@ public:
 
 private:
     enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
-               kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount };
+               kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
+               kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count };
+
+    static const char* areaFile(unsigned i) {
+        static const char* const files[hud_page::OptionIds::area_count] = {NBTHUD_PAGE_AREA "1", NBTHUD_PAGE_AREA "2", NBTHUD_PAGE_AREA "3"};
+        return files[i];
+    }
 
     // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The page's
     // checkbox comes here under the page lock, so only this file is flushed, not the whole file system
@@ -213,6 +225,7 @@ private:
         if (job == unsigned(kMain)) static_cast<HudScreen*>(owner)->rows(page);
         else if (job == unsigned(kAbout)) about(page);
         else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
+        else if (job >= unsigned(kAreas)) areas(page, job);
         else if (job >= unsigned(kBarRpm)) barRpm(page, job);
         else config(page, job);
     }
@@ -262,6 +275,21 @@ private:
         const int now = hud::barRpm(text, hud::kBarRpmDefault);
         for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
             page.updateModel(hud_page::OptionIds::bar_rpm_tick + i, hud::barRpmAt(i) == now);
+    }
+
+    // HUD settings > Area test (area_test.hpp): any of them ticked, each a RAM file
+    static void areas(bmw::PluginApp& page, unsigned job) {
+        typedef hud_page::OptionIds Ids;
+        if (job >= unsigned(kAreaPick)) {
+            const char* const path = areaFile(job - kAreaPick);
+            turn(path, access(path, F_OK) == 0);
+        }
+        for (unsigned i = 0; i < unsigned(Ids::area_count); ++i)
+            page.updateModel(Ids::area_tick + i, access(areaFile(i), F_OK) == 0);
+        static const char* const lines[Ids::area_lines] = {
+            "Parked, engine running, no route,",
+            "Engine speed in HUD on. Ends with a restart."};
+        for (unsigned i = 0; i < unsigned(Ids::area_lines); ++i) page.updateModel(Ids::area_line + i, lines[i]);
     }
 
     static char gearDesign() {
