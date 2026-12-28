@@ -32,6 +32,7 @@
 #include "apps/nbt-hud/ram_files.h"
 #include "core/lock.hpp"
 #include "core/logfile.hpp"
+#include "core/most_version.hpp"
 #include "platform/most-dsi/most/client.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -56,7 +57,7 @@ const char* const kDisabled = NBTHUD_HOME "/disabled";
 const char* const kArmed = NBTHUD_HOME "/armed";
 const long long kSettleMs = 3000;          // after a switch on: as long as a burst of somebody else's drawings takes to show
 const long long kServiceDelayMs = 20000;   // iDrive's start goes first (a plugin's create() that took 20 s stalled it)
-const char* const kMinorFile = "/fs/ram3/nbtdash-most-minor";      // the MOST server version NBT Dash found to work
+const char* const kMinorFile = "/fs/ram3/nbtdash-most-minor";      // another MOST server version NBT Dash's reader chose (core/most_version.hpp)
 // the phone's guidance: nbt-aacp (nbt_cluster reads the same file) and BimmerConnect Lite
 const char* const kNavState[] = {"/fs/ram3/nbt-aa-native/nav.state", "/fs/ram3/bcl-native/nav.state"};
 const char* const kHmiDown[] = {"/fs/ram3/bcl-hmi-down", "/fs/ram3/nbt-aa-hmi-down"};
@@ -236,10 +237,10 @@ bool readLine(const char* path, std::string& out) {
 bool openMost(FileLog& log) {
     char line[160];
     if (!getenv("NBT_MOST_MINOR")) {
-        char minor[2] = {'4', 0};
+        char minor[2] = {char('0' + dash::kMostMinor), 0};
         if (FILE* f = fopen(kMinorFile, "r")) {
             const int c = fgetc(f);
-            if (c >= '0' && c <= '4') minor[0] = char(c);
+            minor[0] = char('0' + dash::mostMinorFrom(c));
             fclose(f);
         }
         setenv("NBT_MOST_MINOR", minor, 1);

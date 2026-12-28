@@ -197,15 +197,20 @@ static void testScanOnlyWhenAsked() {
 // the MOST server never answers the registration: the next start tries the next lower minor version
 static void testVersionFallback() {
     Rig r("f15-30d");
+    CHECK(mostMinor(r.paths.most_minor) == 3);         // 4.3 without a file: 4.3 and 4.4 servers take it
+    replaceFile(r.paths.most_minor, "x\n");
+    CHECK(mostMinor(r.paths.most_minor) == 3);
+    unlink(r.paths.most_minor.c_str());
+    CHECK(mostMinorFrom(-1) == 3 && mostMinorFrom('5') == 3 && mostMinorFrom('4') == 4 && mostMinorFrom('0') == 0);
     r.link.never_ready = true;
     r.link.never_registered = true;
     CHECK(r.drive(9000) == kExitLink);
-    CHECK(r.file(r.paths.most_minor) == "3\n" && mostMinor(r.paths.most_minor) == 3);
+    CHECK(r.file(r.paths.most_minor) == "2\n" && mostMinor(r.paths.most_minor) == 2);
     Rig r2("f15-30d");
     r2.link.never_ready = r2.link.never_registered = true;
     replaceFile(r2.paths.most_minor, "0\n");
     CHECK(r2.drive(9000) == kExitLink);
-    CHECK(mostMinor(r2.paths.most_minor) == 4);        // after 4.0 it starts over at 4.4
+    CHECK(mostMinor(r2.paths.most_minor) == 4);        // after 4.0 it goes on at 4.4
     Rig r3("f15-30d");
     r3.link.never_ready = true;                        // registered, but no tunnel: the version is kept
     CHECK(r3.drive(9000) == kExitLink);

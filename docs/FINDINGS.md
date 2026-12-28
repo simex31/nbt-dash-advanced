@@ -11,8 +11,8 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 
 | Finding | Tag | What the apps do |
 |---|---|---|
-| The original NBT's server is `MOSTSubSystemIntel.DSYSMOSTServer` interface 4.4 (NBT Evo: 4.5) | CAR | 4.4 is tried first |
-| On one 2013 F31, 4.4 never attaches; 4.0 to 4.3 do | CAR | a start whose registration is never answered makes the next one try the next lower version, tested |
+| The original NBT's server is `MOSTSubSystemIntel.DSYSMOSTServer` interface 4.4 (NBT Evo: 4.5) | CAR | 4.3 is asked for: a server takes clients of its own major version up to its own minor (nbt-aacp; not yet seen on this project's car) |
+| On one 2013 F31, 4.4 never attaches; 4.0 to 4.3 do | CAR | 4.3 is asked for; if NBT Dash's registration is never answered, its next start tries the next lower version, tested |
 | The tunnel's MOST address changes with every iDrive start | CAR | the registry is read on every attach (`core/route.hpp`), tested |
 | Address 0, FFFF or two addresses for the tunnel | CODE | the tunnel is not used, tested |
 | Replies for other tunnel clients arrive too | CODE | only results addressed to this client count, tested |

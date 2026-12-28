@@ -24,9 +24,9 @@
 //   - the two Readers and their profiles are members: no allocation per request beyond the request bytes
 //   - a fault scan runs only for a scan id that the fault screen asked for: the page sends 0 on the dashboard, and a 0
 //     never changes the scan the reader was last asked for, so a new reader does not scan on its own
-//   - the MOST server version: 4.4 first; when the registration is never answered (an F31 with NBT 001.020.022
-//     attaches only with 4.3 to 4.0, nbt-android-auto issue 203), the next start tries the next lower minor version,
-//     kept in /fs/ram3/nbtdash-most-minor; NBT_MOST_MINOR in the environment always wins
+//   - the MOST server version: 4.3, which 4.3 and 4.4 servers both take (core/most_version.hpp); when the registration
+//     is never answered, the next start tries the next lower minor version, kept in /fs/ram3/nbtdash-most-minor;
+//     NBT_MOST_MINOR in the environment always wins
 //   - kill files: this app's, nbt-aacp's and BimmerConnect Lite's; iDrive-down markers: nbt-aacp's and Lite's
 #ifndef APPS_NBT_DASH_READER_APP_HPP
 #define APPS_NBT_DASH_READER_APP_HPP
@@ -35,6 +35,7 @@
 #include "core/demand.hpp"
 #include "core/detect.hpp"
 #include "core/logfile.hpp"
+#include "core/most_version.hpp"
 #include "core/records.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -109,11 +110,10 @@ inline bool ReaderPaths::hmiDown() const {
     return false;
 }
 
-// the MOST server minor version this start uses: 4 unless an earlier start that was never registered chose a lower one
+// the MOST server minor version this start uses: 3 unless an earlier start that was never registered chose another one
 inline int mostMinor(const std::string& path) {
     std::string text;
-    if (!readSmall(path, 8, text) || text.size() < 1 || text[0] < '0' || text[0] > '4') return 4;
-    return text[0] - '0';
+    return mostMinorFrom(readSmall(path, 8, text) && !text.empty() ? text[0] : 0);
 }
 
 class ReaderApp {
@@ -178,7 +178,7 @@ public:
             if (!link_.ready()) {
                 if (now_ms - phase_ms_ < kLinkWaitMs) return kRunning;
                 if (!link_.registered()) {   // never registered: the next start tries the next lower version
-                    const int minor = mostMinor(paths_.most_minor), next = minor > 0 ? minor - 1 : 4;
+                    const int minor = mostMinor(paths_.most_minor), next = nextMostMinor(minor);
                     const char text[] = {char('0' + next), '\n', 0};
                     replaceFile(paths_.most_minor, text);
                     char line[96];
