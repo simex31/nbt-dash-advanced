@@ -53,6 +53,7 @@ public:
         options_.attach(page);
         options_.onShown(hud_page::OptionIds::about, kAbout);
         options_.onShown(hud_page::OptionIds::config, kConfig);
+        options_.onAction(hud_page::OptionIds::gear_none, kGearNone);
         options_.onAction(hud_page::OptionIds::gear_a, kGearA);
         options_.onAction(hud_page::OptionIds::gear_b, kGearB);
         options_.onAction(hud_page::OptionIds::gear_c, kGearC);
@@ -116,7 +117,7 @@ public:
     bool on() const { return on_; }
 
 private:
-    enum Job { kAbout, kConfig, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
+    enum Job { kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount };
 
     // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The toolbar
@@ -185,13 +186,15 @@ private:
     static void config(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
         if (job == unsigned(kBarAck)) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
-        // one gear design at most: ticking one takes the other's place, unticking it leaves none
+        // always one of No gear, A, B and C ticked, as Bar max rpm: pressing the ticked one keeps it. No gear is no file
+        if (job == unsigned(kGearNone)) unlink(NBTHUD_PAGE_GEAR);
         if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC)) {
             const char design = job == unsigned(kGearA) ? 'A' : job == unsigned(kGearB) ? 'B' : 'C';
-            if (gearDesign() == design) unlink(NBTHUD_PAGE_GEAR);
-            else choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : "C\n");
+            if (gearDesign() != design)
+                choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : "C\n");
         }
         const char design = gearDesign();
+        page.updateModel(Ids::gear_none_tick, design == 0);
         page.updateModel(Ids::gear_a_tick, design == 'A');
         page.updateModel(Ids::gear_b_tick, design == 'B');
         page.updateModel(Ids::gear_c_tick, design == 'C');

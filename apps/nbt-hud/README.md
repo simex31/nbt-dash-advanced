@@ -36,8 +36,8 @@ switch as it was.
 
 The controller's OPTION button on the page opens **HUD settings**. A change counts at once and survives an update.
 
-- **Config**: the gear display (Gear A, B or C, or none) and **Bar with confirmation**, only for a HUD whose bar does not
-  move.
+- **Config**: the gear display (No gear, the default, or Gear A, B or C) and **Bar with confirmation**, only for a HUD
+  whose bar does not move.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 

@@ -18,8 +18,8 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release, [0.2.0](../../releases/tag/v0.2.0), has run in one car, a 2014 X5 30d
-> (F15). Other cars and engines have not been tested. Use it at your own risk.
+> **Status: pre-release.** The current release is [0.3.0](../../releases/tag/v0.3.0). Version 0.2.0 has run in one car, a
+> 2014 X5 30d (F15); what 0.3.0 adds has only run in the emulator. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
 

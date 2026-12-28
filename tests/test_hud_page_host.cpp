@@ -88,6 +88,16 @@ static int barTicked() {
     return ticks == 1 ? rpm : 0;
 }
 
+// the one gear entry ticked in HUD settings > Config: 'N' for No gear, or 0 when it is not exactly one
+static char gearTicked() {
+    typedef hud_page::OptionIds Ids;
+    static const unsigned ticks[] = {Ids::gear_none_tick, Ids::gear_a_tick, Ids::gear_b_tick, Ids::gear_c_tick};
+    char which = 0;
+    int count = 0;
+    for (unsigned i = 0; i < 4; ++i) if (bmw::model_bools[ticks[i]]) { which = "NABC"[i]; ++count; }
+    return count == 1 ? which : 0;
+}
+
 int main(int argc, char** argv) {
     scenes = argc > 1 ? argv[1] : 0;
     char dir[] = "/tmp/nbthud-page-XXXXXX";
@@ -179,27 +189,29 @@ int main(int argc, char** argv) {
     assert(strstr(bmw::model_texts[line + 5], "GPL-3.0"));
     for (unsigned i = 0; i < unsigned(hud_page::OptionIds::about_lines); ++i)   // iDrive cuts a longer line
         assert(bmw::model_texts[line + i][0] && strlen(bmw::model_texts[line + i]) <= 46);
-    // HUD settings > Config: each checkbox is a file; none ticked at first
+    // HUD settings > Config: the bar's checkbox is a file, unticked at first; one gear entry is always ticked, No gear at first
     typedef hud_page::OptionIds Ids;
     bmw::shown(Ids::config);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
     assert(strstr(bmw::model_texts[Ids::config_line], "does not move"));
-    assert(!bmw::model_bools[Ids::gear_a_tick] && !bmw::model_bools[Ids::gear_b_tick]);
+    assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
+    static const struct { unsigned action; char name; } gears[] = {{Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}};
     char design[4];
-    bmw::pressAction(Ids::gear_a); runSide();
-    assert(bmw::model_bools[Ids::gear_a_tick] && page_runtime::first_line("gear", design, sizeof design) && design[0] == 'A');
-    bmw::pressAction(Ids::gear_b); runSide();    // B takes A's place
-    assert(!bmw::model_bools[Ids::gear_a_tick] && bmw::model_bools[Ids::gear_b_tick]);
-    assert(page_runtime::first_line("gear", design, sizeof design) && design[0] == 'B');
-    bmw::pressAction(Ids::gear_c); runSide();    // C takes B's
-    assert(!bmw::model_bools[Ids::gear_b_tick] && bmw::model_bools[Ids::gear_c_tick]);
-    assert(page_runtime::first_line("gear", design, sizeof design) && design[0] == 'C');
-    bmw::pressAction(Ids::gear_c); runSide();    // unticked: none
-    assert(!bmw::model_bools[Ids::gear_c_tick] && access("gear", F_OK) != 0);
+    for (unsigned i = 0; i < 3; ++i)             // each takes the last one's place
+        for (int twice = 0; twice < 2; ++twice) {   // pressed again: it stays
+            bmw::pressAction(gears[i].action); runSide();
+            assert(gearTicked() == gears[i].name);
+            assert(page_runtime::first_line("gear", design, sizeof design) && design[0] == gears[i].name);
+        }
+    for (int twice = 0; twice < 2; ++twice) {
+        bmw::pressAction(Ids::gear_none); runSide();
+        assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
+    }
     bmw::pressAction(Ids::gear_b); runSide();
-    bmw::pressAction(Ids::gear_b); runSide();
-    assert(!bmw::model_bools[Ids::gear_a_tick] && !bmw::model_bools[Ids::gear_b_tick] && access("gear", F_OK) != 0);
+    unlink("gear");                              // the service's draw guard switched it off
+    bmw::shown(Ids::config); runSide();
+    assert(gearTicked() == 'N');
     // HUD settings > Bar max rpm: always one ticked, 6000 without a choice
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000 && access("bar-rpm", F_OK) != 0);

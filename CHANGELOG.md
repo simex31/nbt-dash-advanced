@@ -3,6 +3,12 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.3.0 - 2026-12-28
+
+### NBT HUD
+
+- Config has a "No gear" entry, ticked while no gear display is chosen; pressing the ticked gear keeps it
+
 ## 0.2.0 - 2026-12-28
 
 First public release. Both apps are pre-release software and have run in one car, a 2014 X5 30d (F15).
