@@ -6,6 +6,7 @@
 #define NBTHUD_DRAW NBTHUD_HOME "/draw"          // the HUD rpm is switched on (the page's button, or the installer)
 #define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B or C, no file: none (HUD settings > Config)
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
+#define NBTHUD_GEAR_LEFT NBTHUD_HOME "/gear-left"  // a test: Gear B and C drawn left of the bar (HUD settings > Config)
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
 // the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
 #define NBTHUD_DRAW_ATTEMPT NBTHUD_HOME "/draw-attempt"

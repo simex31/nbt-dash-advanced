@@ -526,7 +526,10 @@ public:
            kDialEveryMs = 300,   // the dial, once what was sent before is out: about 11 commands of 15 ms
            kDialErrors = 2,      // so many refused shapes: the bar comes back
            kGearAfterMs = 1000,  // the gear is drawn this long after the fields were shown, not in the same burst
-           kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
+           kNoticeMs = 1000,
+           // the test's shift: the area's 0 stands about where "rpm" ends (photos, 2026-12-28), the bar about 50 left
+           // of it. Gear B then stands at -103 to -63, the dial at -154 to -66
+           kLeftShift = -170 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
     // whether the cluster carries out what we send: a HUD it does not know may leave every command unanswered
     enum Answer { kAwaited, kAnswered, kNoAnswer };
 
@@ -536,7 +539,7 @@ public:
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
           drawn_(0), gearSeen_(0), gear_(0), shownAt_(-1), answer_(kAwaited),
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
-          gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0) {
+          gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0), shift_(0) {
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
                  o.draw ? "draw the rpm in the HUD" : "HUD rpm off (nothing is sent)",
@@ -570,6 +573,15 @@ public:
         o_.gear = design; shownRpm_.clear();
         log_.line(design == 'A' ? "gear: as text (A)" : design == 'B' ? "gear: drawn large (B)" :
                   design == 'C' ? "gear: in the rpm dial (C)" : "gear: not shown");
+    }
+    // HUD settings > Config, a test: Gear B and C drawn kLeftShift further left, below 0 of the arrow's area, where the
+    // mock-ups have them. Whether the cluster draws outside its area is not known; drawn again at once
+    void setGearLeft(bool on) {
+        const int shift = on ? int(kLeftShift) : 0;
+        if (shift == shift_) return;
+        shift_ = shift;
+        if (drawn_) drawn_ = kRedraw;
+        log_.line(on ? "gear: left of the bar (test)" : "gear: in the arrow's place");
     }
     void setMaxRpm(int rpm) {
         if (rpm == o_.maxRpm) return;
@@ -736,7 +748,7 @@ private:
     // for the iDrive navigation
     void drawGear(long long now) {
         const uint16_t k = term_.kombi();
-        const std::vector<Shape> shapes = gearShapes(gear_);
+        const std::vector<Shape> shapes = shifted(gearShapes(gear_));
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
@@ -751,7 +763,7 @@ private:
     // clear (nbt_cluster sends them when they change), so they go out with the first drawing only
     void drawDial(int key, long long now) {
         const uint16_t k = term_.kombi();
-        const std::vector<Shape> shapes = dialShapes(lit_, gear_);
+        const std::vector<Shape> shapes = shifted(dialShapes(lit_, gear_));
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
@@ -761,6 +773,10 @@ private:
         }
         send(clear(k, kF15.drawA), now);
         drawn_ = key; dialMs_ = now;
+    }
+    std::vector<Shape> shifted(std::vector<Shape> all) const {
+        for (size_t i = 0; i < all.size(); ++i) for (size_t k = 0; k < all[i].size(); ++k) all[i][k].x += shift_;
+        return all;
     }
     // BMW's bar makes room for the dial, and comes back whenever the dial is not there
     void hideBar(bool hidden, long long now) {
@@ -923,7 +939,7 @@ private:
     long long lastGet_;
     long long drawingSince_, navMs_, quietSince_;   // navMs_: the phone last guided (-1: not lately)
     bool routeText_;                                // "Route start" stands on the street line
-    enum { kDialKey = 0x10000 };
+    enum { kDialKey = 0x10000, kRedraw = -1 };   // kRedraw: what stands must be drawn again
     int drawn_;                                     // what stands in the arrow's place (wanted()), 0 nothing
     int gearSeen_;
     char gear_;
@@ -936,6 +952,7 @@ private:
     long long dialMs_;                              // when the dial was last drawn
     bool barHidden_;                                // BMW's bar is hidden: the dial stands there
     unsigned errorsBefore_;
+    int shift_;                                     // the test's shift to the left, 0 none
 };
 
 }

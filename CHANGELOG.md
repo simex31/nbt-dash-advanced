@@ -13,6 +13,8 @@ patch for fixes.
 - Gear A: from 1000 rpm on, the small rpm beside the gear shows thousands with one decimal ("D4 1.5" is 1500 rpm), as
   that field holds three characters
 - Gear C: the rpm dial is smaller, so its right side is no longer cut off
+- HUD settings > Config has a test, "Gear B and C on the left": they are drawn left of the bar, as in the drawing. Whether
+  the cluster draws there was not tried yet; untick it if nothing shows
 
 ## 0.4.0 - 2026-12-28
 

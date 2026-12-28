@@ -37,7 +37,8 @@ does not send the engine speed by itself, and nothing is drawn.
 
 **HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
-- **Config**: the gear display: No gear (the default), or Gear A, B or C.
+- **Config**: the gear display: No gear (the default), or Gear A, B or C. **Gear B and C on the left (test)** draws them
+  left of the bar, outside the arrow's area: whether the cluster shows anything there was not tried yet.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 

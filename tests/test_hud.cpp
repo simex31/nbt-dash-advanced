@@ -382,6 +382,51 @@ void checkDrawnGear(const Sent& out, size_t from, uint8_t op, size_t shapes) {
     CHECK(out.last(0x220, 0x04) > out.last(0x21D, 0x04) && out.last(0x220, 0x05) < out.last(0x21D, 0x05));
 }
 
+// the test of HUD settings > Config: Gear B and C drawn left of the bar, as signed 16-bit x below 0; and back
+void gearLeft() {
+    for (int design = 0; design < 2; ++design) {
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = design ? 'C' : 'B';
+        hud::App a(o, out, log); long long t = 0;
+        hud::World w = up(); w.gear = 8;
+        idle(a, t, 5000, 812, w, &out);
+        CHECK(design ? a.dialDrawn() : a.gearDrawn());
+        for (int pass = 0; pass < 2; ++pass) {
+            const bool left = pass == 0;
+            a.setGearLeft(left);
+            const size_t from = out.v.size();
+            idle(a, t, t + 1000, 812, w, &out);
+            size_t polygons = 0;
+            int lowest = 1000, highest = -1000;
+            for (size_t i = from; i < out.v.size(); ++i) {
+                const hud::Out& m = out.v[i];
+                if (m.fkt != 0x21D) continue;
+                ++polygons;
+                CHECK(m.op == hud::kOpStartResultAck);
+                for (size_t p = 6; p + 3 < m.data.size(); p += 4) {
+                    const int x = int16_t((m.data[p] << 8) | m.data[p + 1]);
+                    if (x < lowest) lowest = x;
+                    if (x > highest) highest = x;
+                }
+            }
+            CHECK(polygons > 0 && log.has(left ? "gear: left of the bar (test)" : "gear: in the arrow's place"));
+            if (left) CHECK(lowest >= -160 && highest <= -60);
+            else CHECK(lowest >= 0 && highest < 207);
+            CHECK(design ? a.dialDrawn() : a.gearDrawn());
+        }
+        a.setGearLeft(false);                                           // as it is: nothing drawn again
+        const size_t steady = out.count(hud::kTerminal, 0x21D);
+        idle(a, t, t + 1000, 812, w, &out);
+        if (!design) CHECK(out.count(hud::kTerminal, 0x21D) == steady);
+    }
+    {   // no gear drawn: the box changes nothing
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        a.setGearLeft(true);
+        idle(a, t, t + 1000, 812, up(), &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) == 0 && out.count(hud::kTerminal, 0x220) == 2);
+    }
+}
+
 void gears() {
     CHECK(hud::gearLetter(0) == 0 && hud::gearLetter(4) == 0 && hud::gearLetter(13) == 0 && hud::gearLetter(15) == 0);
     CHECK(hud::gearLetter(1) == 'N' && hud::gearLetter(2) == 'R' && hud::gearLetter(3) == 'P');
@@ -969,6 +1014,7 @@ int main() {
     routeStart();
     barForms();
     gears();
+    gearLeft();
     dial();
     slowBus();
     othersDraw();

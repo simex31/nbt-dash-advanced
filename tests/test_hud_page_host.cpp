@@ -6,6 +6,7 @@
 #define NBTHUD_PAGE_DRAW "draw"
 #define NBTHUD_PAGE_GEAR "gear"
 #define NBTHUD_PAGE_BAR_RPM "bar-rpm"
+#define NBTHUD_PAGE_GEAR_LEFT "gear-left"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
 #define NBTHUD_PAGE_HOME "."
@@ -233,6 +234,15 @@ int main() {
     write("bar-rpm", "5000\n");                  // an older version's choice, no longer offered
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000);
+    // the test that draws Gear B and C on the left: a file, unticked at first, kept when Config is opened again
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::gear_left_tick] == 0 && access("gear-left", F_OK) != 0);
+    bmw::pressAction(Ids::gear_left); runSide();
+    assert(bmw::model_bools[Ids::gear_left_tick] == 1 && access("gear-left", F_OK) == 0);
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::gear_left_tick] == 1);
+    bmw::pressAction(Ids::gear_left); runSide();
+    assert(bmw::model_bools[Ids::gear_left_tick] == 0 && access("gear-left", F_OK) != 0);
     assert(access("draw", F_OK) == 0);           // the HUD rpm switch is another file
     page.close();
     printf("hud page life cycle passed; the screen is %u bytes, the page %u\n", unsigned(sizeof(HudScreen)),

@@ -28,7 +28,7 @@ OPT = dict(settings=53, settings_event=9053,
            about=50, event=9050, about_line=660, about_lines=6,
            config=51, config_event=9051, config_line=670, config_lines=2,
            gear_a=841, gear_b=842, gear_c=843, gear_a_tick=680, gear_b_tick=681, gear_c_tick=682,
-           gear_none=845, gear_none_tick=684,
+           gear_none=845, gear_none_tick=684, gear_left=846, gear_left_tick=683,
            bar_rpm=52, bar_rpm_event=9052, bar_rpm_pick=851, bar_rpm_tick=685)
 BAR_RPM = (6000, 7000, 8000)   # as bar_rpm.hpp
 FIRST_TEXT = 3   # 1 and 2: the app's name (build.py)
@@ -67,7 +67,7 @@ class Layout:
         (HERE.parent / "page/plan.hpp").write_text("\n".join(rows), encoding="ascii")
 
     def option_pages(self):
-        """HUD settings, a menu as NBT Dash's Settings: Config (the gear in the HUD), Bar
+        """HUD settings, a menu as NBT Dash's Settings: Config (the gear in the HUD, and the test that draws it on the left), Bar
         max rpm (the rpm of a full bar) and About (version, who built it, credits). page/hud_screen.hpp fills the lines
         and the ticks"""
         o = OptionPages(self.panel.tree.getroot(), FIRST_TEXT)
@@ -80,7 +80,8 @@ class Layout:
         for i, (key, words) in enumerate((("gear_none", "No gear"),
                                           ("gear_a", "Gear A: as text, D4 with small rpm"),
                                           ("gear_b", "Gear B: large, in the arrow's place"),
-                                          ("gear_c", "Gear C: in a round rpm dial"))):
+                                          ("gear_c", "Gear C: in a round rpm dial"),
+                                          ("gear_left", "Gear B and C on the left (test)"))):
             o.checkbox(config, 741 + i, OPT[key], OPT[key + "_tick"], 690 + i, words)
         for i in range(OPT["config_lines"]):
             o.line(config, 750 + i, OPT["config_line"] + i)
