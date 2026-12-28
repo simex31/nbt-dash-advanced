@@ -1,0 +1,9 @@
+/build/
+backups/
+__pycache__/
+*.exe
+local/
+password.txt
+/probes/
+/faults/
+/nbt-*-payload-*.zip
