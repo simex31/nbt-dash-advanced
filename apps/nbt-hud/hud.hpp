@@ -99,7 +99,7 @@ struct Options {
                           // guidance-active option does for a 6WA that shows nothing without it
     bool getRpm;          // ask for EngineSpeed2 (a read-only Get) when 30 s pass without hearing it
     bool barAck;          // the bar with a confirmation, as before (HUD settings > Config): nbt_cluster hears these and waits 20 s
-    char gear;            // HUD settings > Config: 0 none, 'A' as the large text, 'B' drawn large, 'C' in the rpm dial
+    char gear;            // HUD settings > Config: 0 none, 'A' as text above the rpm, 'B' drawn large, 'C' in the rpm dial
     int maxRpm;           // a full bar
     int minutes;          // the program ends by itself after this (1..240)
     Options() : draw(false), guidanceActive(false), getRpm(false), barAck(false), gear(0), maxRpm(kBarRpmDefault), minutes(30) {}
@@ -264,7 +264,7 @@ public:
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
-                 firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0) {
+                 firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0), startsRefused_(false) {
         memset(pend_, 0, sizeof pend_);
         memset(barMs_, 0, sizeof barMs_);
         lastAnswer_.fkt = 0;
@@ -295,6 +295,14 @@ public:
             kombi_ = m.src; kombiSure_ = true;
         }
         if (m.src != kombi_) return;
+        // error 04, "no such operation", to a Start of ours: this cluster takes the bar and the shapes only as a
+        // StartResultAck (F15 of 2026-12-28). An Error names no area, so the function and the time have to do
+        if (m.op == kOpError && byteAt(m, 0) == kNoSuchOp && !startsRefused_ && startedLately(m.fkt, now)) {
+            startsRefused_ = true;
+            char line[120];
+            snprintf(line, sizeof line, "the cluster does not take our %03X without confirmation: with confirmation from now on", m.fkt);
+            log.line(line);
+        }
         // a bar or a drawn gear sent as a Start asks for no answer: an error is said once, not five times a second
         if (barStarts_ && (m.fkt == 0x227 || m.fkt == 0x21D || m.fkt == 0x20E) && (m.op == kOpErrorAck || m.op == kOpError)) {
             const bool ours = match(m, now, true);
@@ -361,6 +369,7 @@ public:
 
     unsigned acks() const { return acks_; }
     long long lastAckMs() const { return lastAckMs_; }   // when the cluster last carried out a command of ours, -1 never
+    bool startsRefused() const { return startsRefused_; }   // the bar and the shapes have to ask for a confirmation
     unsigned errors() const { return errors_; }
     unsigned shapeErrors() const { return shapeErrors_; }   // our polygons and swaps the cluster refused
     unsigned foreign() const { return foreign_; }
@@ -368,7 +377,13 @@ public:
 
 private:
     struct Pending { uint16_t fkt; uint8_t inst0, inst1; long long ms; bool used, valid, start; };
+    enum { kNoSuchOp = 0x04 };
     static bool isShape(uint16_t fkt) { return fkt == 0x21D || fkt == 0x20E; }
+    bool startedLately(uint16_t fkt, long long now) const {
+        for (unsigned i = 0; i < kPend; ++i)
+            if (pend_[i].valid && pend_[i].start && pend_[i].fkt == fkt && now - pend_[i].ms < kStartLateMs) return true;
+        return false;
+    }
     void barForm(bool starts) {
         if (starts == barStarts_) return;
         barStarts_ = starts; barErrorSaid_ = false; barConfirmed_ = 0;
@@ -413,6 +428,7 @@ private:
     unsigned barConfirmed_;
     long long firstShapeMs_;             // when a shape first went out as a Start, -1 never
     unsigned shapesConfirmed_, shapeErrors_;
+    bool startsRefused_;
 };
 
 // ---- the F15's fields ----------------------------------------------------------------------------------------------
@@ -440,7 +456,8 @@ inline Out visible(uint16_t kombi, unsigned area, bool on) {
 }
 inline Out clear(uint16_t kombi, unsigned area) { std::vector<uint8_t> b; put16(b, area); return terminal(kombi, 0x220, b); }
 // ack: as nbt_cluster sends it. Without it a plain Start, as BMW's navigation sends the HUD's line colour (nbt_cluster
-// sendTo): no answer goes over MOST, so nbt_cluster does not take our bar for the iDrive navigation. Not tried in a car
+// sendTo): no answer goes over MOST, so nbt_cluster does not take our bar for the iDrive navigation. The F15 of
+// 2026-12-28 refused it (Terminal::startsRefused)
 inline Out bar(uint16_t kombi, unsigned area, int value, bool ack) {
     std::vector<uint8_t> b; put16(b, area);
     b.push_back(0); b.push_back(0); b.push_back(uint8_t(value >> 8)); b.push_back(uint8_t(value));   // i32
@@ -527,7 +544,8 @@ public:
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
           drawn_(0), gearSeen_(0), gear_(0), shownAt_(-1), answer_(kAwaited),
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
-          gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0) {
+          gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
+          confirmed_(false), redraw_(false) {
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
                  o.draw ? "draw the rpm in the HUD" : "HUD rpm off (nothing is sent)",
@@ -558,14 +576,14 @@ public:
     // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
         if (on == o_.barAck) return;
-        o_.barAck = on; shownBar_ = -1;
+        o_.barAck = on;
         log_.line(on ? "bar: with confirmation (HUD settings > Config)" : "bar: without confirmation");
     }
 
     // HUD settings > Config: the gear's design; > Bar max rpm: a full bar's rpm
     void setGear(char design) {
         if (design == o_.gear) return;
-        o_.gear = design; shownRpm_.clear();
+        o_.gear = design;
         log_.line(design == 'A' ? "gear: as text (A)" : design == 'B' ? "gear: drawn large (B)" :
                   design == 'C' ? "gear: in the rpm dial (C)" : "gear: not shown");
     }
@@ -715,11 +733,12 @@ private:
         send(visible(k, kF15.dist, true), now);
         send(visible(k, kF15.unit, true), now);
         send(visible(k, kF15.street, true), now);
+        shownStreet_.clear();
         subs(true, now);
         send(textUtf16(k, kF15.unit, "rpm"), now); send(textLatin1(k, kF15.unit, "rpm"), now);
         if (o_.guidanceActive) { send(guidance(k, true), now); guidanceOn_ = true; }
         shown_ = true; shownRpm_.clear(); shownBar_ = -1; lastRefresh_ = now; lastDraw_ = -1;
-        routeText_ = false; shownUnit_ = "rpm"; drawn_ = 0; shownAt_ = now;
+        routeText_ = false; drawn_ = 0; shownAt_ = now;
     }
     void heardGear(int number) {
         if (number == gearSeen_) return;
@@ -728,10 +747,17 @@ private:
         snprintf(line, sizeof line, "gear %c (driving.gear %d) at %d rpm", gear_ ? gear_ : '?', number, feed_.rpm());
         log_.line(line);
     }
+    // the bar and the shapes ask for a confirmation: chosen in HUD settings > Config, or the cluster takes them only so.
+    // A change sends both once more: what went out the other way may never have been drawn
+    void chooseForm() {
+        const bool now = o_.barAck || term_.startsRefused();
+        if (now == confirmed_) return;
+        confirmed_ = now; shownBar_ = -1; redraw_ = drawn_ != 0;
+    }
     // design B, without flicker: into the hidden area 04, swapped in, then the same into 05 and swapped back. It always
     // ends in 05 with 04 empty: nbt_cluster draws a route's first arrow into 04 without emptying it, swaps, and empties 05,
-    // so nothing of the gear stays beside the arrow. Without confirmation, as the bar: nbt_cluster takes confirmed drawings
-    // for the iDrive navigation
+    // so nothing of the gear stays beside the arrow. Without confirmation where the cluster takes that, as the bar:
+    // nbt_cluster takes confirmed drawings for the iDrive navigation
     void drawGear(long long now) {
         const uint16_t k = term_.kombi();
         const std::vector<Shape> shapes = gearShapes(gear_);
@@ -739,11 +765,12 @@ private:
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);   // no line, BMW's white
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], o_.barAck), now);
-            send(swap(k, from, to, o_.barAck), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
+            send(swap(k, from, to, confirmed_), now);
         }
         send(clear(k, kF15.drawA), now);
-        drawn_ = gear_;
+        if (!drawn_) send(visible(k, kF15.drawB, true), now);   // at once, not with the next refresh
+        drawn_ = gear_; redraw_ = false;
     }
     // design C, the same way: first what is seen, then the other area. The colour and "no line" stay with an area over a
     // clear (nbt_cluster sends them when they change), so they go out with the first drawing only
@@ -753,12 +780,13 @@ private:
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
-            if (drawn_ < kDialKey) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], o_.barAck), now);
-            send(swap(k, from, to, o_.barAck), now);
+            if (drawn_ < kDialKey || redraw_) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
+            send(swap(k, from, to, confirmed_), now);
         }
         send(clear(k, kF15.drawA), now);
-        drawn_ = key; dialMs_ = now;
+        if (!drawn_) send(visible(k, kF15.drawB, true), now);
+        drawn_ = key; dialMs_ = now; redraw_ = false;
     }
     // BMW's bar makes room for the dial, and comes back whenever the dial is not there
     void hideBar(bool hidden, long long now) {
@@ -770,6 +798,7 @@ private:
     int wanted() {
         if (o_.gear == 'B') return gear_;
         if (o_.gear != 'C') return 0;
+        if (redraw_) errorsBefore_ = term_.shapeErrors();       // those were for the other form
         if (drawn_ < kDialKey) { lit_ = -1; errorsBefore_ = term_.shapeErrors(); }
         else if (!dialRefused_ && term_.shapeErrors() - errorsBefore_ >= unsigned(kDialErrors)) {
             dialRefused_ = true;
@@ -795,7 +824,7 @@ private:
     void eraseGear(long long now) {
         if (!drawn_) return;
         send(clear(term_.kombi(), kF15.drawA), now); send(clear(term_.kombi(), kF15.drawB), now);
-        drawn_ = 0;
+        drawn_ = 0; redraw_ = false;
     }
     // "Route start" on the street line in place of the rpm, only while nbt_cluster surely waits: it sends a street once,
     // ours written after it would stay. Otherwise its arrows come at once. Texts only: a bar makes it wait longer
@@ -818,7 +847,7 @@ private:
     // the fields are someone else's now: nothing drawn or hidden, a hide would take their arrows away
     void letGo(long long now) {
         if (guidanceOn_) log_.line("route guidance active stays: someone else draws");
-        guidanceOn_ = false; shown_ = false; routeText_ = false; drawn_ = 0;
+        guidanceOn_ = false; shown_ = false; routeText_ = false; drawn_ = 0; redraw_ = false;
         hideBar(false, now);                        // their bar, which we had hidden for the dial; draws nothing
         log_.line("HUD fields left to who draws now");
     }
@@ -827,9 +856,9 @@ private:
         const uint16_t k = term_.kombi();
         send(textUtf16(k, kF15.dist, ""), now); send(textLatin1(k, kF15.dist, ""), now);
         send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
-        if (routeText_) { send(textUtf16(k, kF15.street, ""), now); routeText_ = false; }
+        if (routeText_ || !shownStreet_.empty()) { send(textUtf16(k, kF15.street, ""), now); routeText_ = false; }
         eraseGear(now);
-        send(bar(k, kF15.bar, 0, o_.barAck), now);
+        send(bar(k, kF15.bar, 0, confirmed_), now);
         send(visible(k, kF15.street, false), now);
         subs(false, now);
         barHidden_ = false;
@@ -851,39 +880,40 @@ private:
         // of a queue of old ones that fills up
         if (sink_.waiting()) return;
         const uint16_t k = term_.kombi();
+        chooseForm();
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
             send(visible(k, kF15.area, true), now);
             send(visible(k, kF15.dist, true), now);
             send(visible(k, kF15.unit, true), now);
+            if (!shownStreet_.empty()) send(visible(k, kF15.street, true), now);
             subs(true, now);
             if (drawn_) send(visible(k, kF15.drawB, true), now);
             shownRpm_.clear(); shownBar_ = -1;
             lastRefresh_ = now;
         }
-        // design A: the gear is the large text, the rpm the small one beside it. A gear not known: as without one
-        const bool asText = o_.gear == 'A' && gear_;
-        const std::string number = rpmText(feed_.rpm());
-        std::string text = number;
-        if (asText) { text = gear_ >= '1' && gear_ <= '8' ? "D" : ""; text += gear_; }
-        const std::string unit = asText ? number : "rpm";
+        // design A: the gear on the street line, above the rpm. The unit field beside the number has room for three digits
+        // only (F15, 2026-12-28), so the rpm cannot go there. Not over a street somebody may just have written
+        std::string street;
+        if (o_.gear == 'A' && gear_) { street = gear_ >= '1' && gear_ <= '8' ? "D" : ""; street += gear_; }
+        const std::string text = rpmText(feed_.rpm());
         const int value = barValue(feed_.rpm(), o_.maxRpm);
         bool any = false;
         if (text != shownRpm_) {
             send(textUtf16(k, kF15.dist, text), now); send(textLatin1(k, kF15.dist, text), now);
             shownRpm_ = text; any = true;
         }
-        if (unit != shownUnit_) {
-            send(textUtf16(k, kF15.unit, unit), now); send(textLatin1(k, kF15.unit, unit), now);
-            shownUnit_ = unit; any = true;
+        if (street != shownStreet_ && !term_.othersDrewOnceSince(now - kNoticeMs)) {
+            send(textUtf16(k, kF15.street, street), now);
+            shownStreet_ = street; any = true;
         }
         if (!barHidden_ && value != shownBar_) {
-            send(bar(k, kF15.bar, value, o_.barAck), now);
+            send(bar(k, kF15.bar, value, confirmed_), now);
             shownBar_ = value; any = true;
         }
         const int want = wanted();
         const bool dial = want >= kDialKey;
         const bool ready = !dial || dialMs_ < 0 || now - dialMs_ >= kDialEveryMs;
-        if (want != drawn_ && ready && (!want || mayDrawGear(now))) {
+        if ((want != drawn_ || redraw_) && ready && (!want || mayDrawGear(now))) {
             if (dial) drawDial(want, now); else if (want) drawGear(now); else eraseGear(now);
             any = true;
         }
@@ -912,7 +942,7 @@ private:
     State state_;
     bool shown_;
     long long linkSince_, lastDraw_, lastRefresh_;
-    std::string shownRpm_, shownUnit_;
+    std::string shownRpm_, shownStreet_;
     int shownBar_;
     bool guidanceOn_;
     int gets_;
@@ -932,6 +962,7 @@ private:
     long long dialMs_;                              // when the dial was last drawn
     bool barHidden_;                                // BMW's bar is hidden: the dial stands there
     unsigned errorsBefore_;
+    bool confirmed_, redraw_;                       // chooseForm()
 };
 
 }

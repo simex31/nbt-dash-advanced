@@ -46,6 +46,12 @@ struct Sent : hud::Sink {
         }
         return "?";
     }
+    std::string street() const {                   // the last text on the street line, UTF-16 only
+        const int i = last(0x210, hud::kF15.street);
+        std::string s;
+        for (size_t k = 4; i >= 0 && k + 2 < v[i].data.size(); k += 2) s += char(v[i].data[k]);
+        return i < 0 ? "?" : s;
+    }
     int barValue() const {
         const int i = last(0x227, hud::kF15.bar);
         return i < 0 ? -1 : (v[i].data[4] << 8) | v[i].data[5];
@@ -391,6 +397,8 @@ void barForms() {
     CHECK(log.has("confirms the bar although not asked") && a.terminal().foreign() == 0 && a.state() == hud::App::kDrawing);
 }
 
+bool barShown(const Sent& out) { const int i = out.last(0x204, hud::kF15.bar); return i >= 0 && out.v[i].data[2] == 1; }
+
 // a gear drawn large: the colour, the shapes, the swap, per area; ends in 05 with 04 emptied, and never a confirmation
 void checkDrawnGear(const Sent& out, size_t from, uint8_t op, size_t shapes) {
     size_t polygons = 0, swaps = 0;
@@ -422,18 +430,64 @@ void gears() {
         CHECK(log.has("gear 4 (driving.gear 8)") && out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
         CHECK(out.count(hud::kTerminal, 0x21D) == 0);
     }
-    {   // A: the gear large, the rpm small; not known: the rpm large again; off again
+    {   // A: the gear on the line above, the rpm as without it, also with four digits; not known, or off again: no gear
         Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
         a.setGear('A');
-        idle(a, t, 1000, 812, w, &out);
-        CHECK(out.latin1(hud::kF15.dist) == "D4" && out.latin1(hud::kF15.unit) == "810" && out.count(hud::kTerminal, 0x21D) == 0);
+        idle(a, t, 1000, 1480, w, &out);
+        CHECK(out.street() == "D4" && out.latin1(hud::kF15.dist) == "1480" && out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.count(hud::kTerminal, 0x21D) == 0);
+        const int once = out.last(0x210, hud::kF15.street);
+        idle(a, t, t + 7000, 1480, w, &out);                           // not written again, only kept visible
+        CHECK(out.last(0x210, hud::kF15.street) == once && out.last(0x204, hud::kF15.street) > once);
         w.gear = 2; idle(a, t, t + 600, 812, w, &out);
-        CHECK(out.latin1(hud::kF15.dist) == "R" && out.latin1(hud::kF15.unit) == "810");
+        CHECK(out.street() == "R");
         w.gear = 0; idle(a, t, t + 600, 812, w, &out);
-        CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.street() == "");
         w.gear = 8; idle(a, t, t + 600, 812, w, &out);
         a.setGear(0); idle(a, t, t + 600, 812, w, &out);
-        CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.street() == "" && out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        a.setGear('A'); idle(a, t, t + 600, 812, w, &out);
+        a.take(foreign(0x21D, 0x04), t);                               // somebody may have written a street: not over it
+        w.gear = 9; idle(a, t, t + 900, 812, w, &out);
+        CHECK(out.street() == "D4");
+        idle(a, t, t + 400, 812, w, &out);
+        CHECK(out.street() == "D5");
+        a.setDraw(false); idle(a, t, t + 600, 812, w, &out);           // hidden: nothing of it stays on the line
+        CHECK(out.street() == "" && log.has("HUD fields hidden"));
+    }
+    for (int design = 0; design < 3; ++design) {   // the F15 of 2026-12-28: error 04 to every bar and shape sent as a Start
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = design == 0 ? 0 : design == 1 ? 'B' : 'C';
+        hud::App a(o, out, log); long long t = 0; size_t seen = 0, refused = 0;
+        for (; t < 6000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(1480), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                hud::In m = answer(out.v[seen]);
+                if (out.v[seen].op == hud::kOpStart) {
+                    ++refused; m.op = hud::kOpError; m.data.assign(4, 0); m.data[0] = 4;
+                }
+                a.take(m, t + 5);
+            }
+        }
+        CHECK(refused == 1 && log.has("with confirmation from now on") && a.state() == hud::App::kDrawing);
+        CHECK(a.terminal().foreign() == 0 && out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStartResultAck);
+        CHECK(design == 0 ? barShown(out) : design == 1 ? a.gearDrawn() : a.dialDrawn() && !barShown(out));
+        if (design) checkDrawnGear(out, 0, hud::kOpStartResultAck, design == 1 ? 1 : 3);
+    }
+    {   // the confirmation ticked while the gear stands: drawn again at once, not at the next gear change
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0;
+        idle(a, t, 5000, 812, w, &out);
+        const size_t from = out.v.size();
+        a.setBarAck(true); idle(a, t, t + 600, 812, w, &out);
+        checkDrawnGear(out, from, hud::kOpStartResultAck, 1);
+        CHECK(a.gearDrawn());
+    }
+    {   // the first drawing is made visible with it, not by the refresh up to 3 s later
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0;
+        idle(a, t, 1500, 812, w, &out);
+        CHECK(a.gearDrawn() && out.last(0x204, 0x05) > out.last(0x20E, 0x04) && out.v[out.last(0x204, 0x05)].data[2] == 1);
     }
     for (int ack = 0; ack < 2; ++ack) {   // B: drawn once per gear, the rpm as before
         Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'B';
@@ -521,7 +575,6 @@ double areaOf(const hud::Shape& s) {
     for (size_t i = 0; i < s.size(); ++i) { const hud::Point &a = s[i], &b = s[(i + 1) % s.size()]; sum += double(a.x) * b.y - double(b.x) * a.y; }
     return sum < 0 ? -sum / 2 : sum / 2;
 }
-bool barShown(const Sent& out) { const int i = out.last(0x204, hud::kF15.bar); return i >= 0 && out.v[i].data[2] == 1; }
 
 // as main.cpp's sender: a command goes out every so many ms
 struct SlowSent : Sent {
@@ -538,7 +591,7 @@ void dial() {
     CHECK(hud::dialLit(4000, 8000, -1) == 6 && hud::dialLit(3500, 7000, -1) == 6);
     CHECK(hud::dialLit(760, 6000, 1) == 1 && hud::dialLit(805, 6000, 1) == 2 && hud::dialLit(740, 6000, 2) == 2 && hud::dialLit(695, 6000, 2) == 1);
     CHECK(hud::dialLit(5000, 6000, 1) == 10 && hud::dialLit(6000, 6000, 11) == 12 && hud::dialLit(0, 6000, 1) == 0);
-    // the shapes: inside the arrow's place, whole, within one command, and more filled with each segment
+    // the shapes: right of BMW's bar and of a rpm of four digits, inside the drawing area, whole, within one command, and more filled with each segment
     const char* const all = "PRN12345678";
     double before = 0;
     for (int lit = 0; lit <= hud::kDialSegments; ++lit) {
@@ -546,7 +599,7 @@ void dial() {
         for (int half = 0; half < 2; ++half) {
             const hud::Shape s = hud::dialHalf(half, lit);
             CHECK(s.size() >= 3 && s.size() <= size_t(hud::kShapePoints) && simple(s));
-            for (size_t i = 0; i < s.size(); ++i) CHECK(s[i].x >= 14 && s[i].x <= 114 && s[i].y >= 0 && s[i].y <= 114);
+            for (size_t i = 0; i < s.size(); ++i) CHECK(s[i].x >= 48 && s[i].x < 207 && s[i].y >= 0 && s[i].y < 152);
             filled += areaOf(s);
         }
         CHECK(filled > before + (lit ? 80 : 0));

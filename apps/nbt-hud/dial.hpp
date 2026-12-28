@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rpm dial in the HUD (design C): a ring of 270 degrees, open at the bottom, that fills up in 12 segments, with the
-// gear in the middle. It stands where BMW's arrow stands, in the drawing area of 207 x 152 (gear.hpp).
+// gear in the middle. It stands in the arrow's drawing area of 207 x 152 (gear.hpp), right of the arrow's own place:
+// BMW's bar and texts cover the area's left side, to x 17 beside the bar and to about x 45 beside a rpm of four digits
+// (photo of an F15, 2026-12-28: a ring from x 14 on had its left side cut off).
 //
 // Two shapes, not twelve: each command to the cluster takes 15 ms (main.cpp), and a drawing goes into two areas. Each
 // half of the ring is one filled comb: a thin band along the outside, which stays, and a tooth inwards for each lit
@@ -14,7 +16,7 @@
 
 namespace hud {
 
-enum { kDialSegments = 12, kDialX = 64, kDialY = 60, kDialR = 50, kDialTrack = 3, kDialTooth = 12,
+enum { kDialSegments = 12, kDialX = 98, kDialY = 60, kDialR = 50, kDialTrack = 3, kDialTooth = 12,
        kDialGearPercent = 62,
        kShapePoints = 98 };   // a polygon's command carries 400 bytes at most (nbt-aacp, CLUSTER-HUDTERMINAL.md)
 

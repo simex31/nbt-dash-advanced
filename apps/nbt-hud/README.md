@@ -30,8 +30,8 @@ python installer/nbtdash.py uninstall --app nbt-hud   # two steps, with an iDriv
 ```
 
 After a fresh install the HUD rpm is **off**: the service sends nothing and takes in no messages. The page's checkbox or
-`hud-on` switches it on; an update keeps the switch as it was. If the page then stays at "Waiting: no rpm yet", the car
-does not send the engine speed by itself, and nothing is drawn.
+`hud-on` switches it on; an update keeps the switch as it was. If the page then stays at "Waiting: no rpm yet" with the
+engine running, the car does not send the engine speed, and nothing is drawn.
 
 ## Options
 
@@ -42,13 +42,14 @@ does not send the engine speed by itself, and nothing is drawn.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 
-![Drawing of the three designs: A with D4 as large text and the rpm small beside it, B with a large 4 beside the rpm, C with the 4 in a round rpm dial](../../docs/images/hud-gear-designs.png)
+![Drawing of the three designs: A in its earlier form with D4 beside a small rpm, B with a large 4 beside the rpm, C with the 4 in a round rpm dial](../../docs/images/hud-gear-designs.png)
 
-*A drawing of what Gear A, B and C are meant to show, not a photo. Place, size and colour can differ in a car.*
+*A drawing, not a photo. Gear A has changed since: the gear now stands on a line of its own above the rpm. Place, size and
+colour can differ in a car; at night the HUD shows everything in orange.*
 
 | Design | Shows |
 |---|---|
-| Gear A | the gear as the large text ("D4"), the rpm as the small one |
+| Gear A | the gear as text ("D4") on the line above the rpm, where navigation shows the street |
 | Gear B | the gear number drawn where the navigation arrow stands, the rpm as before |
 | Gear C | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
 
@@ -71,7 +72,12 @@ The service is a process of its own, so a fault in it cannot stop iDrive. It end
 uninstalled, when a USB stick with `disable_nbthud.txt` is plugged in, or when iDrive goes away.
 
 **Engine speed.** The car sends it on MOST (05/00, function 0x0CD0): two bytes, big endian, quarter rpm, about 10 times a
-second.
+second, but only while something in iDrive wants it. So the page subscribes to iDrive's `engine.RPMSpeed` once the HUD rpm
+is on.
+
+**Confirmation.** Without "Bar with confirmation" the bar and the drawn gear go out as commands without an answer, so
+that a phone's arrows are not held up. An F15's cluster refused that form (error 04). The service then sends them with
+confirmation until the next start, whatever the checkbox says.
 
 **Drawing.** The rpm goes into the fields BMW's navigation uses: distance (0x10), its unit (0x0D) and the distance bar
 (0x13). The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
@@ -114,7 +120,9 @@ HUD rpm is switched off and on again, or the next start.
   100.240 05/00 in 10 s: EngineSpeed2 100 (10.0/s) rpm 790..2310 last 812; CA1 10.0/s; ...
 ```
 
-- `no EngineSpeed2`: the car does not send it by itself. Try `--get-rpm`.
+- `no EngineSpeed2` with the engine running: the car does not send it. Look for `CDS engine.RPMSpeed subscribed` in the
+  page's log, then try `--get-rpm`.
+- `with confirmation from now on`: the cluster refused the bar or the drawn gear without confirmation (see above).
 - `the cluster has not answered our commands for 5 s`: look at the HUD. If it is empty, try `--guidance-active`; the
   cluster may also be one without these fields.
 
@@ -123,10 +131,12 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 ## Known limits
 
 - One layout only, the colour HUD's. A 6WB cluster or a plain 6WA has other fields.
-- With "Bar with confirmation" ticked, a CarPlay route's arrows can come up to 20 s late.
+- With "Bar with confirmation" ticked, or on a cluster that takes the bar only so, a CarPlay route's arrows can come up to
+  20 s late.
+- The drawn gear and the dial can only stand right of the rpm: the arrow's drawing area does not reach further left.
 - When a route starts, the last rpm can stand still for up to 3 s.
 - Gear B and C stand where the arrow does. Whether something of them stays beside a route's first arrow was not tried.
-- Gears 6 to 8 follow from the pattern of the lower ones and were not seen yet.
+- Gears 7 and 8 follow from the pattern of the lower ones and were not seen yet.
 
 ## Build
 
