@@ -355,6 +355,7 @@ public:
     // the phone's route is over: its arrows were the others, no 20 s more for them
     void forgetOthers() { yieldUntil_ = 0; burstStart_ = -1; burstCount_ = 0; }
     bool refused() const { return streak_ >= unsigned(kRefuseAfter); }
+    void forgetRefusals() { streak_ = 0; }
     // iDrive's navigation drew in the last 30 min (its route may still run, quiet on a long road)
     bool othersDrewLately(long long now) const { return lastForeign_ >= 0 && now - lastForeign_ < 30 * 60000LL; }
 
@@ -541,13 +542,18 @@ public:
         term_.take(m, now, log_);
     }
 
-    // the draw switch (the installed service reads its draw file every second)
+    // the draw switch (the installed service reads its draw file twice a second)
     void setDraw(bool on) {
         if (on == o_.draw) return;
         o_.draw = on;
         log_.line(on ? "HUD rpm switched on" : "HUD rpm switched off");
+        if (!on) return;
+        // switched on again is one more try: after a refusal nothing is sent, so nothing else could end it
+        term_.forgetRefusals();
+        refused_ = gearRefused_ = dialRefused_ = false;
     }
     bool drawing() const { return o_.draw; }
+    bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
 
     // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
@@ -623,10 +629,13 @@ public:
             enter(kAside, why, now);
             return;
         }
+        // hidden just now on a slow bus: shown again once those commands are out, so that switching to and fro cannot
+        // fill the send queue
+        if (!shown_ && sink_.waiting()) return;
         if (!shown_ && guard_ && !guard_->open()) {
             // no mark on flash, no drawing: a drawing that took the head unit down could not be told apart
             refused_ = true;
-            log_.line("draw guard: draw-attempt could not be written, the HUD stays empty until the next start");
+            log_.line("draw guard: draw-attempt could not be written, the HUD stays empty until it is switched on again");
             enter(kListening, "the draw guard's mark could not be written", now);
             return;
         }
@@ -764,7 +773,7 @@ private:
         if (drawn_ < kDialKey) { lit_ = -1; errorsBefore_ = term_.shapeErrors(); }
         else if (!dialRefused_ && term_.shapeErrors() - errorsBefore_ >= unsigned(kDialErrors)) {
             dialRefused_ = true;
-            log_.line("the cluster refuses the dial's shapes: the bar again until the next start");
+            log_.line("the cluster refuses the dial's shapes: the bar again until the HUD rpm is switched on again");
         }
         if (dialRefused_) return 0;
         lit_ = dialLit(feed_.rpm(), o_.maxRpm, lit_);
@@ -779,8 +788,8 @@ private:
         if (refused || now - shownAt_ < kGearAfterMs || term_.othersDrewOnceSince(now - kNoticeMs)) return false;
         if (!guard || guard->open()) return true;
         refused = true;
-        log_.line(dial ? "draw guard: dial-attempt could not be written, no rpm dial until the next start"
-                       : "draw guard: gear-attempt could not be written, no drawn gear until the next start");
+        log_.line(dial ? "draw guard: dial-attempt could not be written, no rpm dial until the HUD rpm is switched on again"
+                       : "draw guard: gear-attempt could not be written, no drawn gear until the HUD rpm is switched on again");
         return false;
     }
     void eraseGear(long long now) {
@@ -838,8 +847,10 @@ private:
     }
     void update(long long now) {
         if (lastDraw_ >= 0 && now - lastDraw_ < kEveryMs) return;
+        // nothing new until everything before it went out: on a slow bus the HUD gets the newest rpm less often, instead
+        // of a queue of old ones that fills up
+        if (sink_.waiting()) return;
         const uint16_t k = term_.kombi();
-        const bool free = sink_.waiting() == 0;
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
             send(visible(k, kF15.area, true), now);
             send(visible(k, kF15.dist, true), now);
@@ -871,8 +882,7 @@ private:
         }
         const int want = wanted();
         const bool dial = want >= kDialKey;
-        // the dial waits until everything before it went out, so the send queue cannot fill up however slow the bus is
-        const bool ready = !dial || (free && (dialMs_ < 0 || now - dialMs_ >= kDialEveryMs));
+        const bool ready = !dial || dialMs_ < 0 || now - dialMs_ >= kDialEveryMs;
         if (want != drawn_ && ready && (!want || mayDrawGear(now))) {
             if (dial) drawDial(want, now); else if (want) drawGear(now); else eraseGear(now);
             any = true;

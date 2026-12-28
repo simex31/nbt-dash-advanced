@@ -6,8 +6,9 @@
 //
 // Resource rules (the page runs inside iDrive's process for as long as the car is on):
 //   - no heap: the Model, the Board and every buffer are members or on the stack, all of fixed size
-//   - each record is opened, read (at most 4 KB) and closed in one go, at most every 300 ms, and only while the page
-//     is shown; the car record every 2 s until it is known
+//   - each record is opened, read (at most 32 KB) and closed in one go, at most every 300 ms, and only while the page
+//     is shown; the car record every 2 s until it is known, the fault record whole only when its first line names
+//     another scan
 //   - the reader is started again when it is gone, three times quickly (6.5 s), then every 30 s; after six starts in
 //     a row that never ran a minute it is left off until the next visit (the platform's own limit is six per visit): each start registers a new MOST client, so a car whose tunnel never comes
 //     up does not get one every 30 s for a whole drive. The page log gets one line per start and per exit
@@ -252,7 +253,10 @@ private:
         }
         if (!model_.carKnown()) return;
         if (page_runtime::read_record(NBTDASH_RECORD_VALUES, record_, sizeof record_)) model_.values(record_);
-        if (page_runtime::read_record(NBTDASH_RECORD_FAULTS, record_, sizeof record_)) model_.faults(record_);
+        // up to 32 KB that stay the same for minutes: only its first line, which names the scan, until that changes
+        char head[64];
+        if (page_runtime::first_line(NBTDASH_RECORD_FAULTS, head, sizeof head) && !model_.hasFaults(head) &&
+            page_runtime::read_record(NBTDASH_RECORD_FAULTS, record_, sizeof record_)) model_.faults(record_);
     }
 };
 }

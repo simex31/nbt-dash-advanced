@@ -187,6 +187,16 @@ int main() {
     tick(3);
     assert(model(Plan::fault_headers) == unsigned(Plan::header) + 11);
     assert(model(Plan::fault_headers + 1) == unsigned(Plan::header) + 10);
+    // the same scan is not read again, whatever follows its first line; another scan's time is
+    write("faults.rec", "F1 1 9000 2\nU 12 read 00 0 0\nU 18 read 00 0 0\n");
+    tick(3);
+    assert(model(Plan::fault_headers) == unsigned(Plan::header) + 11);
+    write("faults.rec", "F1 1 9001 2\nU 12 read 00 0 0\nU 18 read 00 0 0\n");
+    tick(3);
+    assert(model(Plan::fault_headers) == unsigned(Plan::header) + 10);
+    write("faults.rec", "F1 1 9002 2\nU 12 read 00 0 1\nD 4A1B2C 09\nU 18 read 00 0 0\n");
+    tick(3);
+    assert(model(Plan::fault_headers) == unsigned(Plan::header) + 11);
     assert(model(Plan::fault_units) == unsigned(Plan::unit) && model(Plan::fault_units + 1) == unsigned(Plan::unit) + 1);
     char resumed[32];                             // the scan is in: the values are read on, on this screen too
     snprintf(resumed, sizeof resumed, " %u 1\n", dash.model().readMask());

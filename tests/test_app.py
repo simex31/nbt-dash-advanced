@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
+import fake_unit  # noqa: E402
 import nbtdash  # noqa: E402
 import nbtdash_app  # noqa: E402
 from test_installer import Rig  # noqa: E402
@@ -21,7 +22,7 @@ class AppTests(Rig):
             return answer
         def make(settings, password):
             self.made = True
-            return car or nbtdash.Car(nbtdash.LocalTransport(), self.layout)
+            return car or nbtdash.Car(fake_unit.Transport(), self.layout)
         self.made = False
         c = nbtdash_app.Controller(self.lines.append, ask, lambda *r: self.results.append(r), make_car=make)
         c.settings.update(payload=str(self.payload_dir), backups=str(self.backups))

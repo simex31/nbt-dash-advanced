@@ -244,12 +244,16 @@ static void testFaults() {
     CHECK(id(m, Plan::status) == unsigned(Plan::faultsum) + 6);              // 5 codes
     m.press(Model::kFaults);
     CHECK(m.scanWanted() == 2 && !m.scanned());                                    // opening the screen asks again
+    // the page reads a whole record only when its first line names another scan
+    CHECK(m.hasFaults("F1 1 9000 2") && !m.hasFaults("F1 2 9000 2") && !m.hasFaults("F1 1 9500 2"));
+    CHECK(!m.hasFaults("") && !m.hasFaults("F1") && !m.hasFaults("F1 1") && !m.hasFaults("V1 1 9000 2"));
     CHECK(!m.faults("U 12 read 00 0 0\n"));                                        // no F1 line: refused
     CHECK(!m.faults("F1 2 1 1\nX\n"));
     // the record the page has already (same scan, same time) is taken without reading it again; a newer one is read
     CHECK(m.faults(record) && m.unitFaults(0).count == 5 && m.unitFaults(0).codes[0].code == 0x0D1E2F);
     CHECK(m.faults("F1 1 9500 2\nU 12 read 00 0 1\nD 4A1B2C 08\nU 18 silent 00 0 0\n") && m.unitFaults(0).count == 1);
     m.newVisit();                                                                  // a new visit knows no record
+    CHECK(!m.hasFaults("F1 1 9500 2") && !m.hasFaults("F1 0 0 2"));
     CHECK(m.car(kN57Car, "profiles") && m.faults("F1 1 9500 2\nU 12 read 00 0 1\nD 4A1B2C 08\nU 18 silent 00 0 0\n"));
     CHECK(m.unitFaults(0).count == 1 && m.lastScan() == 1);
 }

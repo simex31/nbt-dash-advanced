@@ -6,15 +6,16 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
+import fake_unit  # noqa: E402
 import nbtdash  # noqa: E402
 
 
-class CorruptingTransport(nbtdash.LocalTransport):
+class CorruptingTransport(fake_unit.Transport):
     """drops the last byte of every upload, as a flaky cable might"""
 
     def run(self, command, stdin=b"", timeout=60):
@@ -25,7 +26,7 @@ class CorruptingTransport(nbtdash.LocalTransport):
 
 class Rig(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = fake_unit.Folder()
         root = self.tmp.name
         self.layout = nbtdash.Layout(root + "/hu")
         Path(self.layout.plugins, "CarF10").mkdir(parents=True)
@@ -40,7 +41,7 @@ class Rig(unittest.TestCase):
         (self.payload_dir / "index.cfg").write_text("sgbd 12 0F1EF0 D73N57E0 engine-dde7-n57.cfg\n")
         (self.payload_dir / "payload.json").write_text(json.dumps({"files": {
             "libNbtDash.so": {"mode": "0644"}, "nbt_dash_reader": {"mode": "0755"}, "index.cfg": {}}}))
-        self.car = nbtdash.Car(nbtdash.LocalTransport(), self.layout)
+        self.car = nbtdash.Car(fake_unit.Transport(), self.layout)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -58,14 +59,14 @@ class InstallerTests(Rig):
         """a stand-in reader: records how it was started and writes a probe log"""
         script = (f"#!/bin/sh\necho \"$0 $*\" > {self.tmp.name}/started\necho \"$LD_LIBRARY_PATH\" > {self.tmp.name}/libs\n"
                   f"echo 'probe: every value tried once and one fault scan made' > {self.layout.probe_log}\nexit {exit_code}\n")
-        (self.payload_dir / "nbt_dash_reader").write_text(script)
+        (self.payload_dir / "nbt_dash_reader").write_bytes(fake_unit.for_sh(script).encode())
 
     def test_probe_without_install_runs_from_ram_and_cleans_up(self):
         self.probe_reader()
         before = sorted(p.name for p in Path(self.layout.plugins).iterdir())
         code = nbtdash.perform("probe", self.car, self.payload_dir, self.backups, assume=True)
         self.assertEqual(code, 0)
-        started = Path(self.tmp.name, "started").read_text()
+        started = fake_unit.from_sh(Path(self.tmp.name, "started").read_text())
         self.assertIn(self.layout.probe_dir + "/nbt_dash_reader --probe " + self.layout.probe_dir, started)
         # the page's environment: over SSH the MOST library's libraries are found only with it
         self.assertEqual(Path(self.tmp.name, "libs").read_text().strip(), "/opt/sys/lib:/lib:/usr/lib:/boot/lib")
@@ -82,7 +83,7 @@ class InstallerTests(Rig):
         code = nbtdash.perform("probe", self.car, self.payload_dir, self.backups, assume=True)
         self.assertEqual(code, 4)
         self.assertIn(self.layout.home + "/nbt_dash_reader --probe " + self.layout.home,
-                      Path(self.tmp.name, "started").read_text())
+                      fake_unit.from_sh(Path(self.tmp.name, "started").read_text()))
         self.assertFalse(Path(self.layout.probe_dir).exists())
 
     def test_probe_asks_first(self):
@@ -135,7 +136,7 @@ class InstallerTests(Rig):
 
     def test_check(self):
         self.assertEqual(nbtdash.check(self.car, need_qnx=False), [])
-        bad = nbtdash.Car(nbtdash.LocalTransport(), nbtdash.Layout(self.tmp.name + "/nothing"))
+        bad = nbtdash.Car(fake_unit.Transport(), nbtdash.Layout(self.tmp.name + "/nothing"))
         self.assertTrue(nbtdash.check(bad, need_qnx=False))
 
     def test_install_writes_only_its_folder_verified_and_arms_last(self):
@@ -143,7 +144,8 @@ class InstallerTests(Rig):
         self.install()
         for name in ("libNbtDash.so", "nbt_dash_reader", "index.cfg"):
             self.assertEqual(self.home(name).read_bytes(), (self.payload_dir / name).read_bytes())
-        self.assertTrue(os.stat(self.home("nbt_dash_reader")).st_mode & stat.S_IXUSR)
+        if not fake_unit.WINDOWS:                                       # which has no such mode
+            self.assertTrue(os.stat(self.home("nbt_dash_reader")).st_mode & stat.S_IXUSR)
         self.assertEqual(self.home("armed").read_bytes(), b"1\n")
         manifest = json.loads(self.home("manifest.json").read_text())["files"]
         self.assertEqual(manifest["index.cfg"], hashlib.sha256((self.payload_dir / "index.cfg").read_bytes()).hexdigest())
@@ -193,7 +195,12 @@ class InstallerTests(Rig):
         target = Path(self.tmp.name, "elsewhere")
         target.mkdir()
         (target / "precious").write_text("keep")
-        os.symlink(target, self.layout.home)
+        try:
+            os.symlink(target, self.layout.home)
+        except OSError as e:
+            if not fake_unit.WINDOWS:
+                raise
+            self.skipTest(f"Windows allows no symbolic link here: {e}")
         self.assertTrue(nbtdash.check(self.car, need_qnx=False))
         with self.assertRaises(nbtdash.Stop):
             self.install()
@@ -261,7 +268,7 @@ class InstallerTests(Rig):
         import faulttexts
         record = ("F1 3 9000 2\nU 12 read 00 0 2\nD 140101 09\nD 123456 08\n"
                   "U 18 unreachable 31 0 0\n")
-        Path(self.layout.faults).write_text(record)
+        Path(self.layout.faults).write_bytes(record.encode())
         before = sorted(str(p) for p in Path(self.tmp.name, "hu").rglob("*"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

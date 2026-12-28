@@ -586,7 +586,7 @@ def backup(car, backups):
     target = Path(backups) / stamp
     print(f"\n--- Backup to {target}")
     count = walk(car, car.l.plugins, target / "Plugins")
-    sums = {str(p.relative_to(target)): hashlib.sha256(p.read_bytes()).hexdigest()
+    sums = {p.relative_to(target).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(target.rglob("*")) if p.is_file()}
     (target / "SHA256SUMS.json").write_text(json.dumps(sums, indent=1))
     print(f"  [ok] {count} files saved, each read twice")
@@ -877,7 +877,7 @@ def faults(car=None, saved_to=None, record_file=None):
 
 
 def hud_switch(car, on, assume):
-    """NBT HUD's draw file, which its page's checkbox also writes: the service reads it every second"""
+    """NBT HUD's draw file, which its page's checkbox also writes: the service reads it twice a second"""
     if not car.test("-d", car.l.home):
         raise Stop(f"{car.l.title} is not installed.")
     if on and not confirm("Switch the engine speed in the head-up display on: NBT HUD then writes into the HUD's "

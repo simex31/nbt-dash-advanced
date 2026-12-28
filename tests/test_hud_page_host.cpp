@@ -181,6 +181,10 @@ int main() {
     tick(4);
     runSide();
     assert(hud.on() && ticked());
+    // the page is left and its last tick taken: what follows takes no ticks, and on a slow PC the page's second try
+    // 600 ms after an untaken one would meet it in the harness's queue, which holds one task
+    bmw::setFocus(false);
+    tick();
     // HUD settings > About: the version, simex31, the credits and the licence, filled each time it comes into view
     write("version", "0.9.0\n");
     write("build-id", "1a2b3c4d 2026-12-27\n");

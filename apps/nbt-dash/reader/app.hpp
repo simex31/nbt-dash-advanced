@@ -24,9 +24,9 @@
 //   - the two Readers and their profiles are members: no allocation per request beyond the request bytes
 //   - a fault scan runs only for a scan id that the fault screen asked for: the page sends 0 on the dashboard, and a 0
 //     never changes the scan the reader was last asked for, so a new reader does not scan on its own
-//   - the MOST server version: 4.4 first; when the registration is never answered (an F31 with NBT 001.020.022
-//     attaches only with 4.3 to 4.0, nbt-android-auto issue 203), the next start tries the next lower minor version,
-//     kept in /fs/ram3/nbtdash-most-minor; NBT_MOST_MINOR in the environment always wins
+//   - the MOST server version: 4.3, which 4.3 and 4.4 servers both take (core/most_version.hpp); when the registration
+//     is never answered, the next start tries the next lower minor version, kept in /fs/ram3/nbtdash-most-minor;
+//     NBT_MOST_MINOR in the environment always wins
 //   - kill files: this app's, nbt-aacp's and BimmerConnect Lite's; iDrive-down markers: nbt-aacp's and Lite's
 #ifndef APPS_NBT_DASH_READER_APP_HPP
 #define APPS_NBT_DASH_READER_APP_HPP
@@ -35,6 +35,7 @@
 #include "core/demand.hpp"
 #include "core/detect.hpp"
 #include "core/logfile.hpp"
+#include "core/most_version.hpp"
 #include "core/records.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -109,10 +110,10 @@ inline bool ReaderPaths::hmiDown() const {
     return false;
 }
 
-// the MOST server minor version this start uses: 4 unless an earlier start that was never registered chose a lower one
+// the MOST server minor version this start uses: 3 unless an earlier start that was never registered chose another one
 inline int mostMinor(const std::string& path) {
     std::string text;
-    if (!readSmall(path, 8, text) || text.size() < 1 || text[0] < '0' || text[0] > '4') return 4;
+    if (!readSmall(path, 8, text) || text.empty() || text[0] < '0' || text[0] > '4') return kMostMinor;
     return text[0] - '0';
 }
 
@@ -436,16 +437,20 @@ private:
         }
         if (r.scanDone() != scan_published_ && replaceFile(paths_.faults, formatFaults(r, profile_, texts(r)))) {
             scan_published_ = r.scanDone();
-            char line[LogFile::kLineMax + 1];
-            int used = snprintf(line, sizeof line, "fault scan %u:", scan_published_);
-            for (unsigned u = 0; u < profile_.fault_count && used > 0 && used < int(sizeof line); ++u) {
+            char part[96];   // one unit's; the log cuts the whole line at its own limit
+            snprintf(part, sizeof part, "fault scan %u:", scan_published_);
+            std::string line(part);
+            for (unsigned u = 0; u < profile_.fault_count; ++u) {
                 static const char* names[] = {"notread", "read", "refused", "silent", "unreachable"};
                 const FaultResult& f = r.faults(u);
-                used += snprintf(line + used, sizeof line - used, " %02X %s %u%s%s", profile_.faults[u].unit,
-                                 names[f.state], unsigned(f.dtcs.size()), f.state == FaultResult::kRead && !f.complete()
-                                 ? " incomplete" : "", f.truncated ? " more" : "");
-                if (f.state == FaultResult::kRefused || f.state == FaultResult::kUnreachable)
-                    used += snprintf(line + used, sizeof line - used, " (NRC %02X %s)", f.nrc, nrcName(f.nrc));
+                snprintf(part, sizeof part, " %02X %s %u%s%s", profile_.faults[u].unit,
+                         names[f.state], unsigned(f.dtcs.size()), f.state == FaultResult::kRead && !f.complete()
+                         ? " incomplete" : "", f.truncated ? " more" : "");
+                line += part;
+                if (f.state == FaultResult::kRefused || f.state == FaultResult::kUnreachable) {
+                    snprintf(part, sizeof part, " (NRC %02X %s)", f.nrc, nrcName(f.nrc));
+                    line += part;
+                }
             }
             note(line);
         }
