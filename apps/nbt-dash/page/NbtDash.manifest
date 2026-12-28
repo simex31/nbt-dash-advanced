@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<plugin>
+  <name>NbtDash</name>
+  <type>App</type>
+  <file>{pluginDir}/libNbtDash.so</file>
+  <config>
+    <autoStart>yes</autoStart>
+    <dependencies>
+      <pluginAppConnector>
+        <type>Etch</type>
+        <id>237</id>
+        <asyncCallbacks>yes</asyncCallbacks>
+      </pluginAppConnector>
+    </dependencies>
+    <parameters>
+      <DescFile>{pluginDir}/NbtDash.xml</DescFile>
+      <TextDBFile>{pluginDir}/NbtDash_ALL_Texts.zip</TextDBFile>
+      <ImageDBFile>{pluginDir}/NbtDash_ALL_Images.zip</ImageDBFile>
+    </parameters>
+  </config>
+</plugin>
