@@ -436,16 +436,20 @@ private:
         }
         if (r.scanDone() != scan_published_ && replaceFile(paths_.faults, formatFaults(r, profile_, texts(r)))) {
             scan_published_ = r.scanDone();
-            char line[LogFile::kLineMax + 1];
-            int used = snprintf(line, sizeof line, "fault scan %u:", scan_published_);
-            for (unsigned u = 0; u < profile_.fault_count && used > 0 && used < int(sizeof line); ++u) {
+            char part[96];   // one unit's; the log cuts the whole line at its own limit
+            snprintf(part, sizeof part, "fault scan %u:", scan_published_);
+            std::string line(part);
+            for (unsigned u = 0; u < profile_.fault_count; ++u) {
                 static const char* names[] = {"notread", "read", "refused", "silent", "unreachable"};
                 const FaultResult& f = r.faults(u);
-                used += snprintf(line + used, sizeof line - used, " %02X %s %u%s%s", profile_.faults[u].unit,
-                                 names[f.state], unsigned(f.dtcs.size()), f.state == FaultResult::kRead && !f.complete()
-                                 ? " incomplete" : "", f.truncated ? " more" : "");
-                if (f.state == FaultResult::kRefused || f.state == FaultResult::kUnreachable)
-                    used += snprintf(line + used, sizeof line - used, " (NRC %02X %s)", f.nrc, nrcName(f.nrc));
+                snprintf(part, sizeof part, " %02X %s %u%s%s", profile_.faults[u].unit,
+                         names[f.state], unsigned(f.dtcs.size()), f.state == FaultResult::kRead && !f.complete()
+                         ? " incomplete" : "", f.truncated ? " more" : "");
+                line += part;
+                if (f.state == FaultResult::kRefused || f.state == FaultResult::kUnreachable) {
+                    snprintf(part, sizeof part, " (NRC %02X %s)", f.nrc, nrcName(f.nrc));
+                    line += part;
+                }
             }
             note(line);
         }
