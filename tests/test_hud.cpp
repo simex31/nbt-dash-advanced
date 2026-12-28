@@ -729,6 +729,11 @@ void refused() {
     const size_t quiet = out.v.size();
     for (; t < 10000; t += 20) { if (t % 100 == 0) a.take(rpm(812), t); a.step(up(), t); }
     CHECK(out.v.size() == quiet);
+    // switched off and on again: one more try, which works once the cluster takes the commands
+    a.setDraw(false); idle(a, t, t + 1000, 812, up(), &out);
+    CHECK(out.v.size() == quiet && a.state() == hud::App::kListening);
+    a.setDraw(true); idle(a, t, t + 2000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeDrawing && out.v.size() > quiet);
 }
 
 void staleAndDown() {
@@ -954,6 +959,20 @@ void drawGuard() {
         idle(a, t, 3000, 812, up());
         CHECK(a.state() == hud::App::kListening && log.has("draw-attempt could not be written"));
         for (size_t i = 0; i < out.v.size(); ++i) CHECK(out.v[i].fblock != hud::kTerminal);
+        // switched on again: the mark is tried once more, and still nothing is drawn without it
+        const size_t lines = log.v.size();
+        a.setDraw(false); idle(a, t, t + 1000, 812, up());
+        a.setDraw(true); idle(a, t, t + 1000, 812, up());
+        size_t tries = 0;
+        for (size_t i = lines; i < log.v.size(); ++i) if (log.v[i].find("draw-attempt could not") != std::string::npos) ++tries;
+        CHECK(tries == 1 && a.state() == hud::App::kListening && out.count(hud::kTerminal, 0x204) == 0);
+        GuardFolder good;                                              // flash can be written again: it draws
+        hud::DrawGuard works(good.paths);
+        works.start();
+        a.setGuard(&works);
+        a.setDraw(false); idle(a, t, t + 1000, 812, up());
+        a.setDraw(true); idle(a, t, t + 1000, 812, up());
+        CHECK(a.state() == hud::App::kDrawing && GuardFolder::there(good.attempt));
     }
 }
 

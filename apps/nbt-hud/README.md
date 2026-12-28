@@ -86,7 +86,7 @@ for 3 s before it draws, to see whether somebody else does.
 - the phone guides, and for 5 s after it
 - iDrive's navigation or a phone app draws into the HUD, and for 20 s after its last drawing
 - iDrive restarts, or the engine speed is older than 1 s
-- the cluster refused 5 commands in a row; then until the next start
+- the cluster refused 5 commands in a row; then until the HUD rpm is switched off and on again, or the next start
 
 When a route starts, its fields are hidden after 3 s, and only if nobody else drew into them.
 
@@ -100,7 +100,7 @@ their own that works the same way.
 
 **The dial (Gear C)** has 12 segments up to Bar max rpm. It is redrawn only when a segment or the gear changes and the
 send queue is empty, up to about twice a second. If the cluster refuses its shapes twice, the bar comes back until the
-next start.
+HUD rpm is switched off and on again, or the next start.
 
 ## Reading the log
 
