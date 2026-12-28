@@ -1,0 +1,10 @@
+{
+  "_comment": "What iDrive's car data (CDS) gives the page on the head unit, as sample numbers for the PC preview. Property names are the ones the F10 dashboard and myNBT pages subscribe to.",
+  "engine.temperature": {"engine": 89, "oil": 97},
+  "sensors.battery": 82,
+  "sensors.temperatureExterior": 4,
+  "sensors.temperatureInterior": 21,
+  "sensors.fuel": {"range": 412, "tanklevel": 38, "reserve": 0},
+  "sensors.doors": {"driver": 0, "passenger": 0, "driverRear": 0, "passengerRear": 0},
+  "controls.headlights": 1
+}
