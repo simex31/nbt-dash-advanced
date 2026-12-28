@@ -1,0 +1,27 @@
+# Changelog
+
+Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
+patch for fixes.
+
+## 0.2.0 - 2026-12-28
+
+First public release. Both apps are pre-release software: version 0.1.6 has run in one car, a 2014 X5 30d (F15); what came
+after it has only run in an emulator and in tests.
+
+### NBT Dash
+
+- Engine screen with up to ten values, picked for the engine and gearbox found in the car
+- Engine and gearbox fault codes with descriptions; read only, nothing can be cleared
+- DPF screen for diesels: soot, pressure, distance since the last regeneration, exhaust temperature and regeneration
+- Settings, version and a Developer page behind iDrive's OPTION button
+
+### NBT HUD
+
+- Engine speed in the head-up display, as a number with BMW's distance bar
+- Optional gear display in three designs, one of them a round rpm dial
+- Steps aside for route guidance from the phone or iDrive
+
+### Installer
+
+- One installer for both apps, as a window or in the terminal, with backup, verified uploads, logs and uninstall
+- First read: tries NBT Dash's reader once without installing anything

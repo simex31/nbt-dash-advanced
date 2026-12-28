@@ -82,6 +82,14 @@ class ReleaseTests(unittest.TestCase):
         (self.hud / "payload.json").unlink()
         self.assertEqual(self.pack(), 1)
 
+    def test_the_date_and_commit_are_in_the_file_names_only(self):
+        args = ["--version", "0.2.0", "--dash", str(self.dash), "--hud", str(self.hud), "--no-exe", "--build"]
+        self.assertEqual(build_release.main([*args, "2026-12-28-1a2b3c4"]), 0)
+        with ZipFile(self.root / "out" / "NBT-Dash-Installer-0.2.0-2026-12-28-1a2b3c4-python.zip") as z:
+            self.assertEqual(z.read("NBT-Dash-Installer-0.2.0-2026-12-28-1a2b3c4-python/version.txt").strip(), b"0.2.0")
+        with self.assertRaises(SystemExit):
+            build_release.main([*args, "../x"])
+
     def test_a_version_is_a_plain_name(self):
         for bad in ("../x", "a b", "", "a/b"):
             with self.assertRaises(SystemExit):

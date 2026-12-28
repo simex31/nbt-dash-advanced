@@ -64,11 +64,7 @@ echo "installer, window app, reboot and release tests passed"
 # the head-unit build's plugin check: no code before the startup guard, no unexpected library, the entry exported
 python3 -B tests/test_build_checks.py > "$out/build_checks.log" 2>&1 || { cat "$out/build_checks.log"; exit 1; }
 echo "build check tests passed"
-# the version a push to main gets (tools/next_version.sh)
-next() { printf "$1" | sh tools/next_version.sh aaa; }
-[ "$(next '')" = 0.1.0 ] && [ "$(next 'bbb\trefs/tags/toolchain\n')" = 0.1.0 ] &&
-    [ "$(next 'bbb\trefs/tags/v0.1.9\nccc\trefs/tags/v0.1.10\nddd\trefs/tags/v0.2.0-test\n')" = 0.1.11 ] &&
-    [ "$(next 'aaa\trefs/tags/v0.2.0\nccc\trefs/tags/v0.3.0\n')" = 0.2.0 ] &&
-    [ "$(next 'eee\trefs/tags/v0.2.0\naaa\trefs/tags/v0.2.0^{}\n')" = 0.2.0 ] || { echo "next_version.sh is wrong"; exit 1; }
+# the version and notes of a release (CHANGELOG.md)
+python3 -B tests/test_changelog.py > "$out/changelog.log" 2>&1 || { cat "$out/changelog.log"; exit 1; }
 echo "version tests passed"
 echo "all tests passed"

@@ -151,6 +151,7 @@ tools/hu_preview.sh          # both apps' head unit pages, drawn to build/previe
 | [CAR-LOGS-F15-30D.md](docs/CAR-LOGS-F15-30D.md) | what the logs of the first test car show |
 | [BUILD.md](docs/BUILD.md) | building the apps and making a release |
 | [EMULATOR.md](docs/EMULATOR.md) | running both apps in the original iDrive on a PC |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
 
 ## Credits
 

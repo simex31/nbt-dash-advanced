@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Packs a release: the installer with the head unit builds of both apps inside (docs/BUILD.md, "A release").
+"""Packs a release: the installer with the head unit builds of both apps inside (docs/BUILD.md).
 
-usage: python installer/build_release.py --version 0.1.0 [--dash DIR] [--hud DIR] [--no-exe]
+usage: python installer/build_release.py --version 0.1.0 [--build 2026-12-28-1a2b3c4] [--dash DIR] [--hud DIR] [--no-exe]
 
 Needs both payloads (by default build/nbt-dash/payload and build/nbt-hud/payload). Makes in build/release/:
   NBT-Dash-Installer-<version>.exe          one file for Windows, with Python and paramiko inside (PyInstaller; only
@@ -9,6 +9,7 @@ Needs both payloads (by default build/nbt-dash/payload and build/nbt-hud/payload
   NBT-Dash-Installer-<version>-python.zip   the same for macOS, Linux or the terminal; needs Python 3
   NOTICE.md, LICENSE-*                      the notices and licences the parts of other projects require
   SHA256SUMS.txt
+--build, a release's date and commit, comes after the version in the file names only.
 The .exe is then started twice, without a head unit: to check what is inside it, and to open its window once.
 """
 import argparse
@@ -91,18 +92,21 @@ def check_exe(exe, version, work):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Pack the installer with both builds inside")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--build", default="", help="date and commit, for the file names")
     parser.add_argument("--dash", type=Path, default=ROOT / "build/nbt-dash/payload")
     parser.add_argument("--hud", type=Path, default=ROOT / "build/nbt-hud/payload")
     parser.add_argument("--no-exe", action="store_true", help="only the Python zip")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,39}", args.version):
         parser.error("--version: letters, digits, dots, + and - only")
+    if not re.fullmatch(r"[0-9A-Za-z-]{0,40}", args.build):
+        parser.error("--build: letters, digits and - only")
     if os.name != "nt" and not args.no_exe:
         parser.error("the .exe can only be made on Windows: add --no-exe")
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
-    name = f"NBT-Dash-Installer-{args.version}"
+    name = f"NBT-Dash-Installer-{args.version}" + (f"-{args.build}" if args.build else "")
     try:
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)

@@ -54,7 +54,7 @@ This makes `build/release/` with the Windows `.exe`, the Python zip for macOS, L
 ## GitHub Actions
 
 `.github/workflows/build.yml` runs the PC tests on every push. A push that only changes `docs/` or Markdown files (other
-than NOTICE.md) runs nothing. On `main`, on a version tag and on a manual run it also builds both apps and the installer,
+than CHANGELOG.md and NOTICE.md) runs nothing. On `main` and on a manual run it also builds both apps and the installer,
 once the toolchain is set up. Until then those jobs are skipped.
 
 **Setup:**
@@ -74,10 +74,26 @@ once the toolchain is set up. Until then those jobs are skipped.
 
 There is no `pull_request` trigger, so code from other people's pull requests never sees the secrets.
 
-**Releases:** each push to `main` that builds is tagged with the next version (the last number goes up by one) and
-published as a pre-release. For a bigger step, push a tag of your own, and the next push goes on from there:
+## Releases
+
+The top heading of [CHANGELOG.md](../CHANGELOG.md) is the version. To release, add a section and push it to `main`:
 
 ```
-git tag v0.2.0
-git push origin v0.2.0
+## 0.3.0 - 2027-01-15
+
+- What changed
 ```
+
+| Change | Example |
+|---|---|
+| patch: a fix | 0.2.0 to 0.2.1 |
+| minor: a new feature | 0.2.1 to 0.3.0 |
+| major: something users must act on when updating | 0.3.0 to 1.0.0 |
+
+When the tests and all builds pass, GitHub tags the commit `v0.3.0` and publishes a pre-release named
+`NBT Dash 0.3.0 (2027-01-15, 1a2b3c4)`: the version, the date of the heading and the commit. The files carry the same,
+and the section becomes the release notes.
+
+A push without a new version only builds; the installer is then an artifact of the run, kept for 7 days. Collect changes
+under `## Unreleased` above the newest version until the next release. A version lower than a released one stops the
+build.
