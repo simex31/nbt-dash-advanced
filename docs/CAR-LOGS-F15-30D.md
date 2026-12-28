@@ -1,7 +1,7 @@
 # What the first car's logs show
 
 One car: a 2014 X5 30d (F15) with the original NBT, N57 diesel, ZF 8-speed automatic, xDrive, 6WA cluster and colour
-HUD. Both apps were version 0.1.6. No value here has been compared with ISTA.
+HUD. The logs are from a development version before the first public release. No value here has been compared with ISTA.
 
 - **Proven**: in the logs or a photo of this car, with only one explanation.
 - **Likely**: fits the logs, but another explanation is possible.

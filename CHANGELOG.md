@@ -5,8 +5,7 @@ patch for fixes.
 
 ## 0.2.0 - 2026-12-28
 
-First public release. Both apps are pre-release software: version 0.1.6 has run in one car, a 2014 X5 30d (F15); what came
-after it has only run in an emulator and in tests.
+First public release. Both apps are pre-release software and have run in one car, a 2014 X5 30d (F15).
 
 ### NBT Dash
 

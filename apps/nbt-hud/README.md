@@ -5,8 +5,7 @@ original NBT, a 6WA cluster and the colour HUD.
 
 ![The head-up display of an F15: 690 rpm with its bar above the speed](../../docs/images/car-hud-f15.jpg)
 
-*Version 0.1.6 in a 2014 X5 30d, engine idling. The gear display and the bar's current form came later and were not tried
-in a car yet.*
+*In a 2014 X5 30d, engine idling.*
 
 | Listening only, as after a fresh install | Showing the engine speed |
 |---|---|

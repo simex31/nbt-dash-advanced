@@ -1,5 +1,14 @@
 # NBT Dash and NBT HUD
 
+![NBT Dash on the head unit's screen and NBT HUD's gear and engine speed in the head-up display above it](docs/images/feature.png)
+
+*Illustration, with NBT Dash's real Engine screen. Photo and screenshots are below.*
+
+> [!WARNING]
+> **Unofficial, experimental hobby project. No warranty. Use at your own risk.** It changes software in your car's head
+> unit, which can stop working. Read the [disclaimer](#disclaimer-and-limitation-of-liability) before you install
+> anything.
+
 Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with one installer:
 
 - **NBT Dash**: a dashboard and an engine and gearbox fault code reader. It asks the control units which they are and
@@ -9,11 +18,8 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-![The head-up display of an F15: 690 rpm with its bar above the speed](docs/images/car-hud-f15.jpg)
-
-> **Status: pre-release.** Version 0.1.6 of both apps has run in one car, a 2014 X5 30d (F15). Later features, NBT
-> Dash's current screens and the gear in the HUD among them, have only run in an emulator or in tests. Use it at your
-> own risk.
+> **Status: pre-release.** The current release, [0.2.0](../../releases/tag/v0.2.0), has run in one car, a 2014 X5 30d
+> (F15). Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
 
@@ -44,6 +50,10 @@ values and fault codes are made up.
 </details>
 
 ### NBT HUD
+
+![The head-up display of an F15: 690 rpm with its bar above the speed](docs/images/car-hud-f15.jpg)
+
+*In the car, engine idling.*
 
 | Listening only, as after a fresh install | Showing the engine speed * |
 |---|---|
@@ -153,6 +163,34 @@ tools/hu_preview.sh          # both apps' head unit pages, drawn to build/previe
 | [EMULATOR.md](docs/EMULATOR.md) | running both apps in the original iDrive on a PC |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
 
+## Disclaimer and limitation of liability
+
+**This is an unofficial, experimental project. By installing or using it, you accept that you do so entirely at your own
+risk.**
+
+- **Not a BMW product.** This project is not affiliated with, authorised, sponsored or endorsed by BMW AG. BMW and iDrive
+  are trademarks of BMW AG, used here only to say what the software works with.
+- **No warranty.** The software and its documentation are provided "as is", without warranty of any kind, express or
+  implied, including merchantability, fitness for a particular purpose, accuracy and non-infringement.
+- **It can cause damage.** Unlocking, coding or changing a head unit can make it unstable or unusable, cause fault codes,
+  lose data or settings, drain the battery, and affect your warranty, insurance or the car's approval for the road. The
+  safeguards described here reduce these risks; they do not remove them.
+- **Do not rely on what it shows.** Values, warnings and fault codes can be wrong, late or missing. They do not replace
+  the car's own instruments and warnings, or a diagnosis by a qualified workshop.
+- **Drive safely.** Install, set up and test only while parked. Do not operate the apps while driving, and switch them
+  off if they distract you or cover something you need to see.
+- **Your responsibility.** You decide whether the software suits your car and whether its use is legal where you live
+  and drive. Use it only on a car you own or have permission to change.
+- **Limitation of liability.** To the maximum extent permitted by law, the authors, contributors and copyright holders
+  are not liable for any claim or damage, direct, indirect, incidental, special or consequential, arising from the
+  software, its documentation, or their use or inability to be used. This includes damage to vehicles or equipment,
+  repair costs, loss of data or use, accidents and injury.
+
+Nothing here excludes liability that cannot be excluded by law. This section adds no restrictions to the licences below;
+their own warranty and liability terms apply too (GPL-3.0, sections 15 to 17).
+
+If you do not agree, do not install or use this software.
+
 ## Credits
 
 Built by [simex31](https://github.com/simex31), on the work of:
@@ -179,5 +217,3 @@ What was taken from each project is listed in [NOTICE.md](NOTICE.md).
 The code is [GPL-3.0-only](LICENSE-GPL-3.0.txt), with the additional terms in [NOTICE.md](NOTICE.md). The MOST client in
 `platform/most-dsi/` is under the [PolyForm Noncommercial License 1.0.0](LICENSE-PolyForm-Noncommercial-1.0.0.md), so
 builds of the apps are for **noncommercial use only**.
-
-BMW and iDrive are trademarks of BMW AG. This project is not affiliated with or endorsed by BMW AG.
