@@ -4,12 +4,12 @@ standing in for the head unit's shell. Run from the repository root: python3 -B 
 import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
+import fake_unit  # noqa: E402
 import nbtdash  # noqa: E402
 import nbtdash_app  # noqa: E402
 
@@ -24,7 +24,7 @@ def payload(folder, files):
 
 class Both(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = fake_unit.Folder()
         self.root = self.tmp.name + "/hu"
         self.dash = nbtdash.Layout(self.root)
         self.hud = nbtdash.Layout(self.root, nbtdash.NBT_HUD)
@@ -35,8 +35,8 @@ class Both(unittest.TestCase):
         self.dash_build = payload(Path(self.tmp.name, "dash"), {"libNbtDash.so": "0644", "nbt_dash_reader": "0755"})
         self.hud_build = payload(Path(self.tmp.name, "hud"), {"libNbtHud.so": "0644", "nbt_hud": "0755",
                                                               "NbtHud.xml": "0644", "NbtHud.manifest": "0644"})
-        self.dash_car = nbtdash.Car(nbtdash.LocalTransport(), self.dash)
-        self.hud_car = nbtdash.Car(nbtdash.LocalTransport(), self.hud)
+        self.dash_car = nbtdash.Car(fake_unit.Transport(), self.dash)
+        self.hud_car = nbtdash.Car(fake_unit.Transport(), self.hud)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -52,7 +52,8 @@ class Both(unittest.TestCase):
         home = Path(self.hud.home)
         self.assertEqual(home.name, "NbtHud")
         self.assertTrue((home / "armed").exists() and (home / "nbt_hud").exists())
-        self.assertEqual(oct((home / "nbt_hud").stat().st_mode & 0o777), "0o755")
+        if not fake_unit.WINDOWS:                             # which has no such mode
+            self.assertEqual(oct((home / "nbt_hud").stat().st_mode & 0o777), "0o755")
         self.assertFalse((home / "draw").exists())           # it starts listening only
         self.assertFalse(Path(self.dash.home).exists())       # NBT Dash is not touched
         self.assertEqual(self.act("status", self.hud_car), "active")
@@ -133,7 +134,7 @@ class Both(unittest.TestCase):
 
         def make(settings, password):
             made.append(settings["app"])
-            return nbtdash.Car(nbtdash.LocalTransport(), nbtdash.Layout(self.root, nbtdash.APPS[settings["app"]]))
+            return nbtdash.Car(fake_unit.Transport(), nbtdash.Layout(self.root, nbtdash.APPS[settings["app"]]))
         c = nbtdash_app.Controller(lines.append, lambda q: True, lambda *r: results.append(r), make_car=make)
         self.assertEqual(c.app().key, "nbt-dash")                      # NBT Dash by default, as before
         c.pick("nbt-hud")

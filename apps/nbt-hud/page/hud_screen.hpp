@@ -74,7 +74,7 @@ public:
 
     void enter() { read_ms_ = 0; dirty_ = true; }
 
-    // the checkbox: the HUD rpm on or off. The service reads the file every second. iDrive's thread, under the page
+    // the checkbox: the HUD rpm on or off. The service reads the file twice a second. iDrive's thread, under the page
     // lock: the tick follows on the dispatcher
     void press() {
         on_ = turn(NBTHUD_PAGE_DRAW, access(NBTHUD_PAGE_DRAW, F_OK) == 0);

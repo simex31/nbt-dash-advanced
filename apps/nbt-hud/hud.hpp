@@ -542,7 +542,7 @@ public:
         term_.take(m, now, log_);
     }
 
-    // the draw switch (the installed service reads its draw file every second)
+    // the draw switch (the installed service reads its draw file twice a second)
     void setDraw(bool on) {
         if (on == o_.draw) return;
         o_.draw = on;
