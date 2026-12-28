@@ -42,10 +42,9 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 
-![Drawing of the three designs: A in its earlier form with D4 beside a small rpm, B with a large 4 beside the rpm, C with the 4 in a round rpm dial](../../docs/images/hud-gear-designs.png)
+![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)
 
-*A drawing, not a photo. Gear A has changed since: the gear now stands on a line of its own above the rpm. Place, size and
-colour can differ in a car; at night the HUD shows everything in orange.*
+*A drawing after photos of an F15's HUD at night, not a photo itself. Place, size and colour can differ in a car.*
 
 | Design | Shows |
 |---|---|
