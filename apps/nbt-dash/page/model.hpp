@@ -227,6 +227,15 @@ public:
         return true;
     }
 
+    // whether the fault record that begins with this line is the one shown already
+    bool hasFaults(const char* first_line) const {
+        char tag[4];
+        long long scan = 0, ms = 0;
+        const char* q = first_line;
+        return faults_known_ && word(q, tag, sizeof tag) && !strcmp(tag, "F1") && number(q, scan) && number(q, ms) &&
+               unsigned(scan) == scan_done_ && ms == faults_ms_;
+    }
+
     // F1 <scan> <ms> <units> / U <unit> <state> <nrc> <flags> <count> / D <code> <status>
     bool faults(const char* record) {
         if (!car_known_) return false;
