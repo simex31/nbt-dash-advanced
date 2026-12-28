@@ -101,11 +101,15 @@ int main() {
     // the HUD rpm off: nothing is asked of iDrive
     for (unsigned i = 0; i < 100; ++i) usleep(2000);
     assert(!side.load() && !bmw::subscriptions);
-    // on: the gear, asked for once without the page being shown, goes to the service's file at each change
+    // on: the gear, asked for once without the page being shown, goes to the service's file at each change. The engine
+    // speed is asked for too, so that the car sends it on MOST
     write("draw", "1\n");
     runSide();
     unlink("draw");
-    assert(bmw::subscriptions == 1 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
+    assert(bmw::subscriptions == 2 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
+    assert(!strcmp(bmw::properties[1].name, "engine.RPMSpeed") && bmw::properties[1].interval_ms == 500);
+    static const unsigned short speed[] = {'{','"','R','P','M','S','p','e','e','d','"',':','7','8','0','}',0};
+    assert(bmw::properties[1].handler.function(bmw::properties[1].handler.object, bmw::BasicString<unsigned short>(speed)));
     static const unsigned short third[] = {'{','"','g','e','a','r','"',':','7','}',0};
     static const unsigned short sixth[] = {'{','"','g','e','a','r','"',':','1','0','}',0};
     static const unsigned short error[] = {'{','}',0};

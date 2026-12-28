@@ -2,8 +2,8 @@
 // nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a list page as BMW's own,
 // with a checkbox for the HUD rpm and a line with what the service nbt_hud is doing (its status line's code). Below
 // them: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm and
-// About. Once the HUD rpm is on, the page also passes iDrive's driving.gear on to the service, from 5 s after iDrive
-// created it, shown or not.
+// About. Once the HUD rpm is on, from 5 s after iDrive created the page and shown or not, it also passes iDrive's
+// driving.gear on to the service and keeps iDrive subscribed to the engine speed, which the service hears on MOST.
 //
 // Resource rules, as NBT Dash's page (apps/nbt-dash/page/dash.hpp): no heap, the status line opened, read (at most
 // 255 bytes) and closed in one go every 500 ms and only while the page is shown, a switch file written only on a
@@ -180,7 +180,15 @@ private:
         const bmw::CdsDelegate handler = {this, gearChanged};
         page.cdsAddPropertyChangedEventHandler(name, 0, handler);
         note("CDS driving.gear subscribed");
+        // the car sends the engine speed on MOST only while somebody in iDrive wants it: without this the service heard
+        // none until another page asked (F15, 2026-12-28)
+        bmw::BasicString<char> speed("engine.RPMSpeed");
+        const bmw::CdsDelegate ignored = {this, rpmChanged};
+        page.cdsAddPropertyChangedEventHandler(speed, 500, ignored);
+        note("CDS engine.RPMSpeed subscribed");
     }
+    // the service reads the engine speed itself, ten times a second
+    static bool rpmChanged(void*, const bmw::BasicString<unsigned short>&) { return true; }
 
     // {"gear":6} to the small RAM file the service reads, whole or not at all
     static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
