@@ -13,8 +13,11 @@
 # The same archive and secret names as simex31/nbt-aacp, so the archive made for that repo works here too
 # (Settings > Secrets and variables > Actions > Secrets):
 #   RES_7Z_PASSWORD   the archive's password (needed)
-#   VM_ARCHIVE_URL    where local.7z is downloaded from (optional: without it, local.7z is taken from this private
-#                     repository's release tagged "toolchain", so it needs no other place to live)
+# and one place for local.7z, the first of these that is set:
+#   TOOLCHAIN_TOKEN   a fine-grained token with read-only Contents access to the private repository TOOLCHAIN_REPO (below),
+#                     whose release tagged "toolchain" holds local.7z
+#   VM_ARCHIVE_URL    a private URL local.7z is downloaded from
+#   neither           this repository's own release tagged "toolchain"; only for a private repository
 # No pull_request trigger, so code from other people's pull requests never gets the secrets.
 # A push that only changes docs or Markdown runs nothing: on main it would publish the same installer under a new number.
 # NOTICE.md and the PolyForm licence still count, they ship in the release. (Paths are not checked for a pushed tag.)
@@ -33,6 +36,9 @@ on:
       - 'NOTICE.md'
       - 'LICENSE-*'
   workflow_dispatch:
+
+env:
+  TOOLCHAIN_REPO: simex31/nbt-dash
 
 concurrency:
   group: build-${{ github.ref }}
@@ -67,16 +73,17 @@ jobs:
       - name: Secrets set?
         id: secrets
         env:
+          TOOLCHAIN_TOKEN: ${{ secrets.TOOLCHAIN_TOKEN }}
           VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$RES_7Z_PASSWORD" ]; then
             echo "::notice::RES_7Z_PASSWORD is not set: no head unit toolchain check (docs/BUILD.md)"
-          elif [ -n "$VM_ARCHIVE_URL" ] || gh release view toolchain -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx local.7z; then
+          elif [ -n "$TOOLCHAIN_TOKEN" ] || [ -n "$VM_ARCHIVE_URL" ] || gh release view toolchain -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx local.7z; then
             echo "ok=1" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::no local.7z: set VM_ARCHIVE_URL or attach local.7z to a release tagged toolchain (docs/BUILD.md)"
+            echo "::notice::no local.7z: set TOOLCHAIN_TOKEN or VM_ARCHIVE_URL (docs/BUILD.md)"
           fi
           if [ "$GITHUB_REF_TYPE" = tag ] && ! grep -q '^ok=1' "$GITHUB_OUTPUT"; then
             echo "::error::a release needs the toolchain archive and its password (docs/BUILD.md)"; exit 1
@@ -94,12 +101,18 @@ jobs:
       - name: Files in local/ from local.7z
         if: steps.secrets.outputs.ok
         env:
+          TOOLCHAIN_TOKEN: ${{ secrets.TOOLCHAIN_TOKEN }}
           VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/local" local
-          if [ -n "$VM_ARCHIVE_URL" ]; then curl -fsSL -o "$RUNNER_TEMP/local.7z" "$VM_ARCHIVE_URL"
+          if [ -n "$TOOLCHAIN_TOKEN" ]; then
+            GH_TOKEN="$TOOLCHAIN_TOKEN" gh release download toolchain -R "$TOOLCHAIN_REPO" -p local.7z -D "$RUNNER_TEMP" || {
+              echo "::error::TOOLCHAIN_TOKEN could not download local.7z from the toolchain release of $TOOLCHAIN_REPO (docs/BUILD.md)"
+              exit 1
+            }
+          elif [ -n "$VM_ARCHIVE_URL" ]; then curl -fsSL -o "$RUNNER_TEMP/local.7z" "$VM_ARCHIVE_URL"
           else gh release download toolchain -R "$GITHUB_REPOSITORY" -p local.7z -D "$RUNNER_TEMP"; fi
           7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/local" "$RUNNER_TEMP/local.7z"
           rm "$RUNNER_TEMP/local.7z"

@@ -64,12 +64,17 @@ once the toolchain is set up. Until then those jobs are skipped.
    ```
    "C:\Program Files\7-Zip\7z.exe" a -mhe=on -p local.7z local
    ```
-3. Store `local.7z` at a **private** URL and add two repository secrets: `VM_ARCHIVE_URL` with that URL and
-   `RES_7Z_PASSWORD` with the password.
+3. In a **private** repository, make a release tagged `toolchain` and attach `local.7z`. Set `TOOLCHAIN_REPO` in
+   `build.yml` to that repository.
+4. Create a fine-grained token limited to that repository, with Contents: Read-only.
+5. Add two secrets to this repository: `TOOLCHAIN_TOKEN` with the token and `RES_7Z_PASSWORD` with the password.
 
-> **Never attach `local.7z` to a release of a public repository.** The workflow can also take it from a release tagged
-> `toolchain`, but that is only for a private repository: the archive holds licensed files, and everyone can download
-> a public repository's releases.
+Without a token, the workflow downloads `local.7z` from the URL in the secret `VM_ARCHIVE_URL`. That must be a direct
+download that works without a browser.
+
+> **Never attach `local.7z` to a release of a public repository.** The archive holds licensed files, and everyone can
+> download a public repository's releases. Without a token or a URL, the workflow looks for the archive in this
+> repository's own `toolchain` release; that is only for a private repository.
 
 There is no `pull_request` trigger, so code from other people's pull requests never sees the secrets.
 
