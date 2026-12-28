@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a list page as BMW's own,
 // with a checkbox for the HUD rpm and a line with what the service nbt_hud is doing (its status line's code). Below
-// them: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm and
+// them: HUD settings, with Config (checkboxes for the gear), Bar max rpm and
 // About. Once the HUD rpm is on, the page also passes iDrive's driving.gear on to the service, from 5 s after iDrive
 // created it, shown or not.
 //
@@ -28,7 +28,6 @@
 #ifndef NBTHUD_PAGE_STATUS
 #define NBTHUD_PAGE_STATUS RAM3_NBTHUD_STATUS
 #define NBTHUD_PAGE_DRAW NBTHUD_DRAW
-#define NBTHUD_PAGE_BAR_ACK NBTHUD_BAR_ACK
 #define NBTHUD_PAGE_GEAR NBTHUD_GEAR
 #define NBTHUD_PAGE_BAR_RPM NBTHUD_BAR_RPM
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
@@ -60,7 +59,6 @@ public:
         options_.onShown(hud_page::OptionIds::bar_rpm, kBarRpm);
         for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
             options_.onAction(hud_page::OptionIds::bar_rpm_pick + i, kBarRpmPick + i);
-        options_.onAction(hud_page::OptionIds::bar_ack, kBarAck);
         unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
@@ -137,7 +135,7 @@ public:
     bool on() const { return on_; }
 
 private:
-    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
+    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kSubscribe, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount };
 
     // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The page's
@@ -219,7 +217,6 @@ private:
     // HUD settings > Config. The service reads the files twice a second: no restart needed
     static void config(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
-        if (job == unsigned(kBarAck)) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
         // always one of No gear, A, B and C ticked, as Bar max rpm: pressing the ticked one keeps it. No gear is no file
         if (job == unsigned(kGearNone)) unlink(NBTHUD_PAGE_GEAR);
         if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC)) {
@@ -232,11 +229,10 @@ private:
         page.updateModel(Ids::gear_a_tick, design == 'A');
         page.updateModel(Ids::gear_b_tick, design == 'B');
         page.updateModel(Ids::gear_c_tick, design == 'C');
-        page.updateModel(Ids::bar_ack_tick, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
         // iDrive cuts a line after about 46 characters
         static const char* const lines[hud_page::OptionIds::config_lines] = {
-            "Confirmation: only if the bar does not move,",
-            "CarPlay arrows can then come 20 s late."};
+            "Gear A from 1000 rpm: 1.5 is 1500 rpm.",
+            "B and C: in the arrow's place, right of rpm."};
         for (unsigned i = 0; i < unsigned(hud_page::OptionIds::config_lines); ++i)
             page.updateModel(hud_page::OptionIds::config_line + i, lines[i]);
     }

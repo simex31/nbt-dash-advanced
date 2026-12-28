@@ -4,7 +4,6 @@
 // switches the HUD rpm. Checks the rows iDrive gets and the draw file the service reads.
 #define NBTHUD_PAGE_STATUS "status.txt"
 #define NBTHUD_PAGE_DRAW "draw"
-#define NBTHUD_PAGE_BAR_ACK "bar-ack"
 #define NBTHUD_PAGE_GEAR "gear"
 #define NBTHUD_PAGE_BAR_RPM "bar-rpm"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
@@ -197,12 +196,11 @@ int main() {
     assert(strstr(bmw::model_texts[about + 5], "GPL-3.0"));
     for (unsigned i = 0; i < unsigned(hud_page::OptionIds::about_lines); ++i)   // iDrive cuts a longer line
         assert(bmw::model_texts[about + i][0] && strlen(bmw::model_texts[about + i]) <= 46);
-    // HUD settings > Config: the bar's checkbox is a file, unticked at first; one gear entry is always ticked, No gear at first
+    // HUD settings > Config: one gear entry is always ticked, No gear at first
     typedef hud_page::OptionIds Ids;
     bmw::shown(Ids::config);
     runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
-    assert(strstr(bmw::model_texts[Ids::config_line], "does not move"));
+    assert(strstr(bmw::model_texts[Ids::config_line], "1.5 is 1500 rpm"));
     assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
     static const struct { unsigned action; char name; } gears[] = {{Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}};
     char design[4];
@@ -235,15 +233,6 @@ int main() {
     write("bar-rpm", "5000\n");                  // an older version's choice, no longer offered
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000);
-    bmw::pressAction(Ids::bar_ack);
-    runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) == 0);
-    bmw::shown(Ids::config);                     // left and opened again: still ticked
-    runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 1);
-    bmw::pressAction(Ids::bar_ack);
-    runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
     assert(access("draw", F_OK) == 0);           // the HUD rpm switch is another file
     page.close();
     printf("hud page life cycle passed; the screen is %u bytes, the page %u\n", unsigned(sizeof(HudScreen)),

@@ -37,8 +37,7 @@ does not send the engine speed by itself, and nothing is drawn.
 
 **HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
-- **Config**: the gear display (No gear, the default, or Gear A, B or C) and **Bar with confirmation**, only for a HUD
-  whose bar does not move.
+- **Config**: the gear display: No gear (the default), or Gear A, B or C.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 
@@ -48,11 +47,12 @@ does not send the engine speed by itself, and nothing is drawn.
 
 | Design | Shows |
 |---|---|
-| Gear A | the gear as the large text ("D4"), the rpm as the small one |
+| Gear A | the gear as the large text ("D4"), the rpm as the small one; from 1000 rpm in thousands ("1.5") |
 | Gear B | the gear number drawn where the navigation arrow stands, the rpm as before |
 | Gear C | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
 
-D, S and M cannot be told apart.
+D, S and M cannot be told apart. In the F15, Gear B and C stand to the right of the rpm, where the navigation arrow
+does, not to the left as in the drawing: an app can draw only in the arrow's area.
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
 
@@ -123,7 +123,8 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 ## Known limits
 
 - One layout only, the colour HUD's. A 6WB cluster or a plain 6WA has other fields.
-- With "Bar with confirmation" ticked, a CarPlay route's arrows can come up to 20 s late.
+- A CarPlay route's arrows can come up to 20 s late: the bar goes with a confirmation, the only form the F15's
+  cluster draws, and the phone's cluster service takes those for the iDrive navigation.
 - When a route starts, the last rpm can stand still for up to 3 s.
 - Gear B and C stand where the arrow does. Whether something of them stays beside a route's first arrow was not tried.
 - Gears 6 to 8 follow from the pattern of the lower ones and were not seen yet.

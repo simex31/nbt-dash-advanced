@@ -98,11 +98,10 @@ struct Options {
     bool guidanceActive;  // also tell the cluster "route guidance active" while drawing, as BimmerConnect Lite's
                           // guidance-active option does for a 6WA that shows nothing without it
     bool getRpm;          // ask for EngineSpeed2 (a read-only Get) when 30 s pass without hearing it
-    bool barAck;          // the bar with a confirmation, as before (HUD settings > Config): nbt_cluster hears these and waits 20 s
     char gear;            // HUD settings > Config: 0 none, 'A' as the large text, 'B' drawn large, 'C' in the rpm dial
     int maxRpm;           // a full bar
     int minutes;          // the program ends by itself after this (1..240)
-    Options() : draw(false), guidanceActive(false), getRpm(false), barAck(false), gear(0), maxRpm(kBarRpmDefault), minutes(30) {}
+    Options() : draw(false), guidanceActive(false), getRpm(false), gear(0), maxRpm(kBarRpmDefault), minutes(30) {}
 };
 
 // false with the problem in why
@@ -439,9 +438,10 @@ inline Out visible(uint16_t kombi, unsigned area, bool on) {
     std::vector<uint8_t> b; put16(b, area); b.push_back(on ? 1 : 0); return terminal(kombi, 0x204, b);
 }
 inline Out clear(uint16_t kombi, unsigned area) { std::vector<uint8_t> b; put16(b, area); return terminal(kombi, 0x220, b); }
-// ack: as nbt_cluster sends it. Without it a plain Start, as BMW's navigation sends the HUD's line colour (nbt_cluster
-// sendTo): no answer goes over MOST, so nbt_cluster does not take our bar for the iDrive navigation. Not tried in a car
-inline Out bar(uint16_t kombi, unsigned area, int value, bool ack) {
+// ack: as nbt_cluster sends it, the only form the F15's cluster draws: a bar sent as a plain Start did not show (car,
+// 2026-12-28). So nbt_cluster hears our answers and keeps its arrows back for 20 s after the last. The Start is left for
+// the tests of the terminal's bookkeeping
+inline Out bar(uint16_t kombi, unsigned area, int value, bool ack = true) {
     std::vector<uint8_t> b; put16(b, area);
     b.push_back(0); b.push_back(0); b.push_back(uint8_t(value >> 8)); b.push_back(uint8_t(value));   // i32
     b.push_back(2);
@@ -471,7 +471,7 @@ inline Out guidance(uint16_t kombi, bool on) {
     return m;
 }
 // one filled shape, the colour it gets, and the swap of the two drawing areas, as nbt_cluster draws its arrows
-inline Out polygon(uint16_t kombi, unsigned area, unsigned item, const Shape& s, bool ack) {
+inline Out polygon(uint16_t kombi, unsigned area, unsigned item, const Shape& s, bool ack = true) {
     std::vector<uint8_t> b; put16(b, area); put16(b, item); b.push_back(3); b.push_back(uint8_t(s.size()));
     for (size_t i = 0; i < s.size(); ++i) { put16(b, unsigned(s[i].x)); put16(b, unsigned(s[i].y)); }
     Out m = terminal(kombi, 0x21D, b);
@@ -481,7 +481,7 @@ inline Out polygon(uint16_t kombi, unsigned area, unsigned item, const Shape& s,
 inline Out style(uint16_t kombi, uint16_t fkt, unsigned area, uint8_t value) {
     std::vector<uint8_t> b; put16(b, area); b.push_back(value); return terminal(kombi, fkt, b);
 }
-inline Out swap(uint16_t kombi, unsigned from, unsigned to, bool ack) {
+inline Out swap(uint16_t kombi, unsigned from, unsigned to, bool ack = true) {
     std::vector<uint8_t> b; put16(b, from); put16(b, to);
     Out m = terminal(kombi, 0x20E, b);
     if (!ack) m.op = kOpStart;
@@ -497,6 +497,15 @@ inline Out getEngineSpeed(uint16_t to) {
 inline std::string rpmText(int rpm) {
     char b[16];
     snprintf(b, sizeof b, "%d", (rpm + 5) / 10 * 10);
+    return b;
+}
+// the same in three characters at most, for the small field: 680, then 1.0 to 9.9 thousand
+inline std::string rpmShort(int rpm) {
+    const int r = (rpm + 5) / 10 * 10;
+    if (r < 1000) return rpmText(rpm);
+    char b[16];
+    const int tenths = (rpm + 50) / 100;
+    snprintf(b, sizeof b, "%d.%d", tenths / 10 > 9 ? 9 : tenths / 10, tenths / 10 > 9 ? 9 : tenths % 10);
     return b;
 }
 inline int barValue(int rpm, int maxRpm) {
@@ -554,13 +563,6 @@ public:
     }
     bool drawing() const { return o_.draw; }
     bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
-
-    // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
-    void setBarAck(bool on) {
-        if (on == o_.barAck) return;
-        o_.barAck = on; shownBar_ = -1;
-        log_.line(on ? "bar: with confirmation (HUD settings > Config)" : "bar: without confirmation");
-    }
 
     // HUD settings > Config: the gear's design; > Bar max rpm: a full bar's rpm
     void setGear(char design) {
@@ -739,8 +741,8 @@ private:
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);   // no line, BMW's white
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], o_.barAck), now);
-            send(swap(k, from, to, o_.barAck), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i]), now);
+            send(swap(k, from, to), now);
         }
         send(clear(k, kF15.drawA), now);
         drawn_ = gear_;
@@ -754,8 +756,8 @@ private:
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
             if (drawn_ < kDialKey) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], o_.barAck), now);
-            send(swap(k, from, to, o_.barAck), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i]), now);
+            send(swap(k, from, to), now);
         }
         send(clear(k, kF15.drawA), now);
         drawn_ = key; dialMs_ = now;
@@ -829,7 +831,7 @@ private:
         send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
         if (routeText_) { send(textUtf16(k, kF15.street, ""), now); routeText_ = false; }
         eraseGear(now);
-        send(bar(k, kF15.bar, 0, o_.barAck), now);
+        send(bar(k, kF15.bar, 0), now);
         send(visible(k, kF15.street, false), now);
         subs(false, now);
         barHidden_ = false;
@@ -860,12 +862,14 @@ private:
             shownRpm_.clear(); shownBar_ = -1;
             lastRefresh_ = now;
         }
-        // design A: the gear is the large text, the rpm the small one beside it. A gear not known: as without one
+        // design A: the gear as the large text, the rpm the small one beside it ("D4 680"). The small field holds three
+        // characters (car, 2026-12-28): from 1000 rpm on, thousands with one decimal ("D4 1.5"). A gear not known: as
+        // without one
         const bool asText = o_.gear == 'A' && gear_;
         const std::string number = rpmText(feed_.rpm());
         std::string text = number;
         if (asText) { text = gear_ >= '1' && gear_ <= '8' ? "D" : ""; text += gear_; }
-        const std::string unit = asText ? number : "rpm";
+        const std::string unit = asText ? rpmShort(feed_.rpm()) : "rpm";
         const int value = barValue(feed_.rpm(), o_.maxRpm);
         bool any = false;
         if (text != shownRpm_) {
@@ -877,7 +881,7 @@ private:
             shownUnit_ = unit; any = true;
         }
         if (!barHidden_ && value != shownBar_) {
-            send(bar(k, kF15.bar, value, o_.barAck), now);
+            send(bar(k, kF15.bar, value), now);
             shownBar_ = value; any = true;
         }
         const int want = wanted();

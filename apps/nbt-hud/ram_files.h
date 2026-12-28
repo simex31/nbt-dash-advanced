@@ -4,7 +4,6 @@
 #define APPS_NBT_HUD_RAM_FILES_H
 #define NBTHUD_HOME "/var/opt/hmi/data/rw/Plugins/NbtHud"
 #define NBTHUD_DRAW NBTHUD_HOME "/draw"          // the HUD rpm is switched on (the page's button, or the installer)
-#define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's HUD settings > Config)
 #define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B or C, no file: none (HUD settings > Config)
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)

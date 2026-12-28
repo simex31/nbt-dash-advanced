@@ -14,8 +14,9 @@
 
 namespace hud {
 
-enum { kDialSegments = 12, kDialX = 64, kDialY = 60, kDialR = 50, kDialTrack = 3, kDialTooth = 12,
-       kDialGearPercent = 62,
+// smaller than BMW's arrow box (x 60 to 114): at x 14 to 114 its right side was cut off in the F15 (car, 2026-12-28)
+enum { kDialSegments = 12, kDialX = 60, kDialY = 58, kDialR = 44, kDialTrack = 3, kDialTooth = 12,
+       kDialGearPercent = 56,
        kShapePoints = 98 };   // a polygon's command carries 400 bytes at most (nbt-aacp, CLUSTER-HUDTERMINAL.md)
 
 // the lit segments: the nearest number, and once lit or dark a segment stays so until the rpm is a tenth of a segment

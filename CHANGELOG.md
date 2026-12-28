@@ -3,6 +3,17 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.4.1 - 2026-12-28
+
+### NBT HUD
+
+- The bar shows again: it is sent with a confirmation 5 times a second, as in the first version. The F15's cluster drew
+  no bar sent without one. A CarPlay route's arrows can come up to 20 s late, as then
+- "Bar with confirmation" is gone from HUD settings > Config, as it is no longer needed
+- Gear A: from 1000 rpm on, the small rpm beside the gear shows thousands with one decimal ("D4 1.5" is 1500 rpm), as
+  that field holds three characters
+- Gear C: the rpm dial is smaller, so its right side is no longer cut off
+
 ## 0.4.0 - 2026-12-28
 
 ### NBT HUD

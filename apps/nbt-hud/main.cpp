@@ -382,7 +382,6 @@ int main(int argc, char** argv) {
         w.settling = now < settled;
         if (lastFiles < 0 || now - lastFiles >= 500) {
             lastFiles = now;
-            app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
             const char design = firstChar(NBTHUD_GEAR);
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
             std::string full;

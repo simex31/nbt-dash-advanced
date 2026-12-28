@@ -212,7 +212,7 @@ void drawsTheRpm() {
     bool allLikeNbtCluster = true;
     for (size_t i = 0; i < out.v.size(); ++i) {
         const hud::Out& m = out.v[i];
-        if (m.fblock != hud::kTerminal || m.inst != 0 || m.op != (m.fkt == 0x227 ? hud::kOpStart : hud::kOpStartResultAck) || m.tx != 0 || m.varTag != 1 ||
+        if (m.fblock != hud::kTerminal || m.inst != 0 || m.op != hud::kOpStartResultAck || m.tx != 0 || m.varTag != 1 ||
             m.dst != 0x0101) allLikeNbtCluster = false;
     }
     CHECK(allLikeNbtCluster);
@@ -327,11 +327,9 @@ void handsOver() {
 // "Route start" for the rpm, only while nbt_cluster surely waits for our bar (it sends a street name once)
 void routeStart() {
     hud::World nav = up(); nav.navActive = true;
-    for (int kind = 0; kind < 5; ++kind) {
+    for (int kind = 0; kind < 4; ++kind) {
         Lines log; Sent out;
-        hud::Options o = drawing();
-        o.barAck = kind != 4;                         // kind 4: no confirmations, so nbt_cluster does not wait
-        hud::App a(o, out, log);
+        hud::App a(drawing(), out, log);
         long long t = 0;
         // driving: the bar moves every 200 ms; kind 1: only six moves, not surely waiting
         const int moves = kind == 1 ? 5 : 20;
@@ -355,43 +353,19 @@ void routeStart() {
     }
 }
 
-// the bar without confirmation (a Start), and the checkbox in HUD settings > Config that brings the confirmation back
+// the bar always with a confirmation, as nbt_cluster sends it: the F15 drew no bar sent as a plain Start
 void barForms() {
     Lines log; Sent out;
     hud::App a(drawing(), out, log);
     long long t = 0;
     idle(a, t, 1000, 812, up(), &out);
-    int b = out.last(0x227, hud::kF15.bar);
-    const std::vector<uint8_t> bytes = out.v[b].data;
-    CHECK(out.v[b].op == hud::kOpStart && a.code() == hud::kCodeDrawing);   // the texts still show that it answers
-    // the cluster refuses that form: said once, the number goes on
-    for (int i = 0; i < 20; ++i) {
-        idle(a, t, t + 200, 1000 + i * 60, up(), &out);
-        b = out.last(0x227, hud::kF15.bar);
-        a.take(answer(out.v[b], hud::kOpErrorAck), t);
-    }
-    size_t said = 0;
-    for (size_t i = 0; i < log.v.size(); ++i) if (log.v[i].find("cluster error 9 for our 227") != std::string::npos) ++said;
-    CHECK(said == 1 && a.state() == hud::App::kDrawing && !log.has("refused our"));
-    // ticked: the same bytes as a StartResultAck, sent at once although the value stands
-    idle(a, t, t + 1000, 812, up(), &out);
     const size_t bars = out.count(hud::kTerminal, 0x227);
-    a.setBarAck(true);
-    idle(a, t, t + 400, 812, up(), &out);
-    b = out.last(0x227, hud::kF15.bar);
-    CHECK(out.count(hud::kTerminal, 0x227) == bars + 1 && out.v[b].op == hud::kOpStartResultAck && out.v[b].data == bytes);
-    a.setBarAck(false);
-    idle(a, t, t + 400, 812, up(), &out);
-    CHECK(out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStart);
-    // a cluster that confirms it although not asked is not somebody else drawing
-    for (int i = 0; i < 20; ++i) {
-        idle(a, t, t + 200, 1000 + i * 60, up(), &out);
-        a.take(answer(out.v[out.last(0x227, hud::kF15.bar)]), t);
-    }
-    CHECK(log.has("confirms the bar although not asked") && a.terminal().foreign() == 0 && a.state() == hud::App::kDrawing);
+    for (int i = 0; i < 10; ++i) idle(a, t, t + 200, 1000 + i * 60, up(), &out);   // every change, 5 times a second
+    CHECK(out.count(hud::kTerminal, 0x227) == bars + 10);
+    CHECK(out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStartResultAck && a.code() == hud::kCodeDrawing);
 }
 
-// a gear drawn large: the colour, the shapes, the swap, per area; ends in 05 with 04 emptied, and never a confirmation
+// a gear drawn large: the colour, the shapes, the swap, per area; ends in 05 with 04 emptied, all confirmed
 void checkDrawnGear(const Sent& out, size_t from, uint8_t op, size_t shapes) {
     size_t polygons = 0, swaps = 0;
     for (size_t i = from; i < out.v.size(); ++i) {
@@ -427,6 +401,11 @@ void gears() {
         a.setGear('A');
         idle(a, t, 1000, 812, w, &out);
         CHECK(out.latin1(hud::kF15.dist) == "D4" && out.latin1(hud::kF15.unit) == "810" && out.count(hud::kTerminal, 0x21D) == 0);
+        idle(a, t, t + 600, 1480, w, &out);                            // four digits do not fit the small field
+        CHECK(out.latin1(hud::kF15.dist) == "D4" && out.latin1(hud::kF15.unit) == "1.5");
+        CHECK(hud::rpmShort(994) == "990" && hud::rpmShort(996) == "1.0" && hud::rpmShort(6040) == "6.0" &&
+              hud::rpmShort(12000) == "9.9");
+        idle(a, t, t + 600, 812, w, &out);
         w.gear = 2; idle(a, t, t + 600, 812, w, &out);
         CHECK(out.latin1(hud::kF15.dist) == "R" && out.latin1(hud::kF15.unit) == "810");
         w.gear = 0; idle(a, t, t + 600, 812, w, &out);
@@ -435,10 +414,10 @@ void gears() {
         a.setGear(0); idle(a, t, t + 600, 812, w, &out);
         CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
     }
-    for (int ack = 0; ack < 2; ++ack) {   // B: drawn once per gear, the rpm as before
-        Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'B';
+    { const int ack = 0; (void)ack;   // B: drawn once per gear, the rpm as before
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
         hud::App a(o, out, log); long long t = 0;
-        const uint8_t op = ack ? hud::kOpStartResultAck : hud::kOpStart;
+        const uint8_t op = hud::kOpStartResultAck;
         w.gear = 8; idle(a, t, 5000, 812, w, &out);
         CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
         checkDrawnGear(out, 0, op, 1);
@@ -562,10 +541,10 @@ void dial() {
     }
     CHECK(hud::dialShapes(3, 0).size() == 2);
     hud::World w = up(); w.gear = 8;
-    for (int ack = 0; ack < 2; ++ack) {   // drawn in the bar's place, once while nothing changes; the bar back when unticked
-        Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'C';
+    { const int ack = 0; (void)ack;   // drawn in the bar's place, once while nothing changes; the bar back when unticked
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C';
         hud::App a(o, out, log); long long t = 0;
-        const uint8_t op = ack ? hud::kOpStartResultAck : hud::kOpStart;
+        const uint8_t op = hud::kOpStartResultAck;
         idle(a, t, 900, 812, w, &out);
         CHECK(!a.dialDrawn() && barShown(out) && out.barValue() > 0);  // the bar until the dial stands
         idle(a, t, 9000, 812, w, &out);
@@ -620,8 +599,8 @@ void dial() {
         CHECK(most[0] < 40 && most[1] < 40 && (ms > 15 || perSecond >= 2.0));   // the queue holds 128
     }
     {   // a cluster that refuses the shapes: the bar comes back and stays, the rpm goes on
-        for (int ack = 0; ack < 2; ++ack) {
-            Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'C'; w.gear = 8;
+        { const int ack = 0; (void)ack;
+            Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C'; w.gear = 8;
             hud::App a(o, out, log); long long t = 0; size_t seen = 0;
             for (; t < 15000; t += 20) {
                 if (t % 100 == 0) a.take(rpm(1000 + int(t / 10)), t);
