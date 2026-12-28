@@ -200,8 +200,9 @@ static void testVersionFallback() {
     CHECK(mostMinor(r.paths.most_minor) == 3);         // 4.3 without a file: 4.3 and 4.4 servers take it
     replaceFile(r.paths.most_minor, "x\n");
     CHECK(mostMinor(r.paths.most_minor) == 3);
+    replaceFile(r.paths.most_minor, "5\n");
+    CHECK(mostMinor(r.paths.most_minor) == 3);
     unlink(r.paths.most_minor.c_str());
-    CHECK(mostMinorFrom(-1) == 3 && mostMinorFrom('5') == 3 && mostMinorFrom('4') == 4 && mostMinorFrom('0') == 0);
     r.link.never_ready = true;
     r.link.never_registered = true;
     CHECK(r.drive(9000) == kExitLink);

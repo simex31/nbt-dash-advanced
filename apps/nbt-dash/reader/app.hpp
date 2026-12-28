@@ -113,7 +113,8 @@ inline bool ReaderPaths::hmiDown() const {
 // the MOST server minor version this start uses: 3 unless an earlier start that was never registered chose another one
 inline int mostMinor(const std::string& path) {
     std::string text;
-    return mostMinorFrom(readSmall(path, 8, text) && !text.empty() ? text[0] : 0);
+    if (!readSmall(path, 8, text) || text.empty() || text[0] < '0' || text[0] > '4') return kMostMinor;
+    return text[0] - '0';
 }
 
 class ReaderApp {
@@ -178,7 +179,7 @@ public:
             if (!link_.ready()) {
                 if (now_ms - phase_ms_ < kLinkWaitMs) return kRunning;
                 if (!link_.registered()) {   // never registered: the next start tries the next lower version
-                    const int minor = mostMinor(paths_.most_minor), next = nextMostMinor(minor);
+                    const int minor = mostMinor(paths_.most_minor), next = minor > 0 ? minor - 1 : 4;
                     const char text[] = {char('0' + next), '\n', 0};
                     replaceFile(paths_.most_minor, text);
                     char line[96];
