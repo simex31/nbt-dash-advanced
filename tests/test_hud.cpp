@@ -1,0 +1,942 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PC tests of nbt-hud's logic (apps/nbt-hud/hud.hpp): a pretend car's Vehicle block and cluster, every command checked
+// byte for byte against nbt_cluster's formats. Run by tools/run_tests.sh.
+#include "apps/nbt-hud/hud.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+int g_checks = 0, g_failed = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { ++g_failed; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+struct Lines : hud::Log {
+    std::vector<std::string> v;
+    void line(const char* t) { v.push_back(t); }
+    bool has(const char* part) const {
+        for (size_t i = 0; i < v.size(); ++i) if (v[i].find(part) != std::string::npos) return true;
+        return false;
+    }
+};
+
+struct Sent : hud::Sink {
+    std::vector<hud::Out> v;
+    void send(const hud::Out& m) { v.push_back(m); }
+    size_t count(uint8_t fblock, uint16_t fkt) const {
+        size_t n = 0;
+        for (size_t i = 0; i < v.size(); ++i) if (v[i].fblock == fblock && v[i].fkt == fkt) ++n;
+        return n;
+    }
+    // the last command of fkt into area, -1 when none
+    int last(uint16_t fkt, unsigned area) const {
+        for (size_t i = v.size(); i-- > 0;)
+            if (v[i].fblock == hud::kTerminal && v[i].fkt == fkt && v[i].data.size() >= 2 &&
+                unsigned((v[i].data[0] << 8) | v[i].data[1]) == area) return int(i);
+        return -1;
+    }
+    std::string latin1(unsigned area) const {      // the last Latin-1 text into area
+        for (size_t i = v.size(); i-- > 0;) {
+            const hud::Out& m = v[i];
+            if (m.fkt == 0x210 && m.data.size() >= 4 && unsigned((m.data[0] << 8) | m.data[1]) == area && m.data[2] == 1)
+                return std::string(m.data.begin() + 3, m.data.end() - 1);
+        }
+        return "?";
+    }
+    int barValue() const {
+        const int i = last(0x227, hud::kF15.bar);
+        return i < 0 ? -1 : (v[i].data[4] << 8) | v[i].data[5];
+    }
+};
+
+hud::In status(uint16_t fkt, uint16_t dst, const std::vector<uint8_t>& data, uint16_t src = 0x3002) {
+    hud::In m;
+    m.src = src; m.dst = dst; m.fblock = hud::kVehicle; m.inst = 0; m.fkt = fkt; m.op = hud::kOpStatus; m.data = data;
+    return m;
+}
+hud::In rpm(int value, uint16_t dst = 0x200C) {
+    std::vector<uint8_t> d;
+    d.push_back(uint8_t((value * 4) >> 8)); d.push_back(uint8_t(value * 4));
+    return status(hud::kEngineSpeed2, dst, d);
+}
+// the cluster's answer to a command (its first two bytes are the area; a polygon's also names the item)
+hud::In answer(const hud::Out& c, uint8_t op = hud::kOpResultAck) {
+    hud::In m;
+    m.src = c.dst; m.dst = 0x2033; m.fblock = c.fblock; m.inst = 0; m.fkt = c.fkt; m.op = op;
+    const size_t part = c.fkt == 0x21D ? 4 : 2;
+    m.data.assign(c.data.begin(), c.data.begin() + (c.data.size() < part ? c.data.size() : part));
+    return m;
+}
+hud::In foreign(uint16_t fkt, unsigned area) {
+    hud::In m;
+    m.src = 0x0101; m.dst = 0x2033; m.fblock = hud::kTerminal; m.inst = 0; m.fkt = fkt; m.op = hud::kOpResultAck;
+    static unsigned item = 0x80;                      // each of iDrive's polygons is an item of its own
+    hud::put16(m.data, area); hud::put16(m.data, item++);
+    return m;
+}
+
+hud::Options drawing() { hud::Options o; o.draw = true; return o; }
+hud::World up() { hud::World w; w.linkUp = true; return w; }
+
+// a car at idle: rpm every 100 ms, to two receivers (each Status comes once per receiver), and the wheels
+void idle(hud::App& a, long long& t, long long until, int value, const hud::World& w, Sent* answerFrom = 0) {
+    size_t answered = answerFrom ? answerFrom->v.size() : 0;
+    for (; t < until; t += 20) {
+        if (t % 100 == 0) {
+            a.take(rpm(value), t); a.take(rpm(value, 0x2021), t);
+            std::vector<uint8_t> wheels(10, 0x11);
+            a.take(status(0xCA1, 0x200C, wheels), t);
+        }
+        a.step(w, t);
+        if (answerFrom) for (; answered < answerFrom->v.size(); ++answered)
+            if (answerFrom->v[answered].fblock == hud::kTerminal && answerFrom->v[answered].op != hud::kOpStart) a.take(answer(answerFrom->v[answered]), t + 5);
+    }
+}
+
+void decoding() {
+    int r = -1;
+    const uint8_t idleBytes[] = {0x0C, 0xB0};
+    CHECK(hud::decodeRpm(idleBytes, 2, r) && r == 812);
+    const uint8_t unknown[] = {0xFF, 0xFF};
+    CHECK(!hud::decodeRpm(unknown, 2, r));
+    CHECK(!hud::decodeRpm(idleBytes, 1, r));
+    const uint8_t tooHigh[] = {0xC0, 0x00};          // 12288 rpm
+    CHECK(!hud::decodeRpm(tooHigh, 2, r));
+    CHECK(hud::rpmText(812) == "810" && hud::rpmText(2346) == "2350" && hud::rpmText(0) == "0");
+    CHECK(hud::barValue(2500, 5000) == 127 && hud::barValue(6000, 5000) == 255 && hud::barValue(0, 5000) == 0);
+}
+
+void options() {
+    hud::Options o;
+    std::string why;
+    char a0[] = "nbt_hud", a1[] = "--draw", a2[] = "--max-rpm", a3[] = "4500", a4[] = "--minutes", a5[] = "10";
+    char* ok[] = {a0, a1, a2, a3, a4, a5};
+    CHECK(hud::parseOptions(6, ok, o, why) && o.draw && o.maxRpm == 4500 && o.minutes == 10 && !o.getRpm);
+    hud::Options p;
+    char b1[] = "--guidance-active";
+    char* lonely[] = {a0, b1};
+    CHECK(hud::parseOptions(2, lonely, p, why) && p.guidanceActive && !p.draw);   // waits for the draw switch
+    char c1[] = "--minutes", c2[] = "999";
+    char* tooLong[] = {a0, c1, c2};
+    hud::Options q;
+    CHECK(!hud::parseOptions(3, tooLong, q, why));
+    char d1[] = "--frobnicate";
+    char* unknown[] = {a0, d1};
+    hud::Options r;
+    CHECK(!hud::parseOptions(2, unknown, r, why) && why.find("unknown") != std::string::npos);
+    // the installed service's options file
+    hud::Options f;
+    CHECK(hud::parseOptionLine("--get-rpm  --max-rpm 4500\n", f, why) && f.getRpm && f.maxRpm == 4500 && !f.draw);
+    hud::Options g;
+    CHECK(!hud::parseOptionLine("--draw", g, why) && !g.draw);      // the draw file switches that
+    CHECK(!hud::parseOptionLine("--minutes 5", g, why));
+    hud::Options h;
+    CHECK(hud::parseOptionLine("", h, why) && h.maxRpm == 6000);
+}
+
+void drawSwitch() {
+    Lines log; Sent out;
+    hud::App a(hud::Options(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    CHECK(out.v.empty() && a.code() == hud::kCodeListening);
+    a.setDraw(true);
+    idle(a, t, 2000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeDrawing && out.latin1(hud::kF15.dist) == "810");
+    CHECK(a.status(t).compare(0, 7, "code=3 ") == 0);
+    a.setDraw(false);
+    idle(a, t, 2100, 812, up(), &out);
+    CHECK(a.state() == hud::App::kListening && out.last(0x204, hud::kF15.area) == int(out.v.size()) - 1);
+    CHECK(log.has("HUD rpm switched off") && log.has("HUD fields hidden"));
+    const size_t quiet = out.v.size();
+    idle(a, t, 5000, 812, up(), &out);
+    CHECK(out.v.size() == quiet);
+    hud::World nav = up(); nav.navActive = true;
+    a.setDraw(true);
+    idle(a, t, 5200, 812, nav, &out);
+    CHECK(a.code() == hud::kCodePhone);
+}
+
+void listenOnly() {
+    Lines log; Sent out;
+    hud::App a(hud::Options(), out, log);
+    long long t = 0;
+    idle(a, t, 30000, 812, up());
+    CHECK(out.v.empty());                             // listening sends nothing at all
+    CHECK(a.feed().rpm() == 812 && a.feed().kinds() == 2);
+    CHECK(log.has("05/00 CD0 first heard: from 3002 to 200C, 2 bytes: 0C B0 (EngineSpeed2)"));
+    CHECK(log.has("EngineSpeed2 100 (10.0/s) rpm 812..812"));   // counted once, not once per receiver
+    CHECK(log.has("CA1 10.0/s"));
+    CHECK(a.status(t).find("state=listening") != std::string::npos);
+}
+
+void noEngineSpeed() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    for (; t < 12000; t += 20) {
+        if (t % 100 == 0) a.take(status(0xCA1, 0x200C, std::vector<uint8_t>(10, 1)), t);
+        a.step(up(), t);
+    }
+    CHECK(out.v.empty());                             // no rpm: nothing drawn
+    CHECK(log.has("no EngineSpeed2"));
+    CHECK(log.has("HUD aside: no rpm heard yet"));
+}
+
+void drawsTheRpm() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
+    CHECK(out.latin1(hud::kF15.dist) == "810");
+    CHECK(out.latin1(hud::kF15.unit) == "rpm");
+    CHECK(out.barValue() == 812 * 255 / 6000);
+    // every command a StartResultAck on transmission type 0 to the cluster's 82/00, as nbt_cluster sends them
+    bool allLikeNbtCluster = true;
+    for (size_t i = 0; i < out.v.size(); ++i) {
+        const hud::Out& m = out.v[i];
+        if (m.fblock != hud::kTerminal || m.inst != 0 || m.op != (m.fkt == 0x227 ? hud::kOpStart : hud::kOpStartResultAck) || m.tx != 0 || m.varTag != 1 ||
+            m.dst != 0x0101) allLikeNbtCluster = false;
+    }
+    CHECK(allLikeNbtCluster);
+    // the containers the colour HUD needs are visible, the number shows in UTF-16 too
+    const int sub = out.last(0x204, 0x13);
+    CHECK(sub >= 0 && out.v[sub].data[2] == 1);
+    const int u16 = out.last(0x210, hud::kF15.dist);
+    CHECK(u16 >= 0);
+    bool hasUtf16 = false;
+    for (size_t i = 0; i < out.v.size(); ++i) {
+        const hud::Out& m = out.v[i];
+        if (m.fkt == 0x210 && m.data.size() == 3 + 6 + 2 && m.data[1] == hud::kF15.dist && m.data[2] == 0 &&
+            m.data[3] == 0 && m.data[4] == '8' && m.data[6] == '1' && m.data[8] == '0') hasUtf16 = true;
+    }
+    CHECK(hasUtf16);
+    CHECK(out.count(hud::kNavStd, 0x276) == 0);       // no route guidance signal without --guidance-active
+    // our own answers are not someone else drawing
+    CHECK(a.terminal().foreign() == 0 && a.terminal().acks() > 0);
+    // revving: the number follows, at most every 200 ms
+    const size_t before = out.count(hud::kTerminal, 0x210);
+    for (int i = 0; i < 50; ++i, t += 20) { a.take(rpm(1000 + i * 40), t); a.step(up(), t); }
+    const size_t texts = (out.count(hud::kTerminal, 0x210) - before) / 2;
+    CHECK(texts >= 4 && texts <= 6);
+    bool recent = false;                              // one of the last values, as the 200 ms allow
+    for (int i = 40; i < 50; ++i) if (out.latin1(hud::kF15.dist) == hud::rpmText(1000 + i * 40)) recent = true;
+    CHECK(recent);
+}
+
+void stepsAside() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    // the phone starts guiding: quiet at once; nobody draws for 3 s: our fields go, then nothing until it ends
+    hud::World nav = up(); nav.navActive = true;
+    const size_t drawn = out.v.size();
+    idle(a, t, 1100, 812, nav, &out);
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "the phone guides");
+    idle(a, t, 3900, 1500, nav, &out);
+    CHECK(out.v.size() == drawn);
+    idle(a, t, 4100, 812, nav, &out);
+    const int area = out.last(0x204, hud::kF15.area);
+    CHECK(area >= 0 && out.v[area].data[2] == 0 && area == int(out.v.size()) - 1);   // the container hidden last
+    CHECK(out.latin1(hud::kF15.dist) == "" && out.barValue() == 0);
+    const size_t quiet = out.v.size();
+    idle(a, t, 20000, 812, nav, &out);
+    CHECK(out.v.size() == quiet);
+    // the route gone for 4 s and back: nothing of ours in between
+    idle(a, t, 24000, 812, up(), &out);
+    CHECK(out.v.size() == quiet && a.code() == hud::kCodePhone);
+    idle(a, t, 26000, 812, nav, &out);
+    idle(a, t, 30900, 812, up(), &out);
+    CHECK(out.v.size() == quiet);
+    idle(a, t, 31500, 812, up(), &out);               // 5 s after its end the rpm is back
+    CHECK(a.state() == hud::App::kDrawing && out.latin1(hud::kF15.dist) == "810");
+}
+
+// nbt_cluster draws its arrows into the same fields and makes them visible only once: a hide of ours would take them away
+void handsOver() {
+    hud::World nav = up(); nav.navActive = true;
+    {   // it drew before we noticed the route: nothing of ours is sent any more
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        const size_t drawn = out.v.size();
+        a.take(foreign(0x21D, 0x04), t); a.take(foreign(0x20E, 0x04), t + 10);
+        t += 20;
+        idle(a, t, 9000, 812, nav, &out);
+        CHECK(out.v.size() == drawn && a.code() == hud::kCodePhone && log.has("HUD fields left to who draws now"));
+        for (int i = 0; i < 6; ++i) a.take(foreign(0x21D, 0x04), t + i);
+        idle(a, t, 10000, 812, nav, &out);
+        idle(a, t, 14900, 812, up(), &out);
+        CHECK(out.v.size() == drawn);
+        idle(a, t, 15500, 812, up(), &out);           // 5 s after the route, not 20 s after its last arrow
+        CHECK(a.state() == hud::App::kDrawing && out.v.size() > drawn);
+    }
+    {   // it draws 2 s after the route began
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        const size_t drawn = out.v.size();
+        idle(a, t, 3000, 812, nav, &out);
+        a.take(foreign(0x21D, 0x04), t); a.take(foreign(0x20E, 0x04), t + 10);
+        idle(a, t, 9000, 812, nav, &out);
+        CHECK(out.v.size() == drawn);
+    }
+    {   // one stray result is nobody drawing: hidden after 3 s
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        a.take(foreign(0x21D, 0x04), t);
+        idle(a, t, 4100, 812, nav, &out);
+        CHECK(log.has("HUD fields hidden") && out.barValue() == 0);
+    }
+    {   // switched off just as it drew
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        idle(a, t, 2000, 812, nav, &out);
+        const size_t drawn = out.v.size();
+        a.take(foreign(0x21D, 0x04), t); a.take(foreign(0x20E, 0x04), t + 10);
+        a.setDraw(false);
+        idle(a, t, 5000, 812, nav, &out);
+        CHECK(out.v.size() == drawn && a.state() == hud::App::kListening);
+    }
+}
+
+// "Route start" for the rpm, only while nbt_cluster surely waits for our bar (it sends a street name once)
+void routeStart() {
+    hud::World nav = up(); nav.navActive = true;
+    for (int kind = 0; kind < 5; ++kind) {
+        Lines log; Sent out;
+        hud::Options o = drawing();
+        o.barAck = kind != 4;                         // kind 4: no confirmations, so nbt_cluster does not wait
+        hud::App a(o, out, log);
+        long long t = 0;
+        // driving: the bar moves every 200 ms; kind 1: only six moves, not surely waiting
+        const int moves = kind == 1 ? 5 : 20;
+        for (int i = 0; i < moves; ++i) idle(a, t, t + 200, 1000 + i * 60, up(), &out);
+        if (kind == 2) idle(a, t, t + 19500, 1000 + (moves - 1) * 60, up(), &out);   // then steady until its wait is over
+        if (kind == 3) a.take(foreign(0x21D, 0x04), t);                              // somebody drew just now
+        const size_t bars = out.count(hud::kTerminal, 0x227), before = out.v.size();
+        const long long began = t;
+        idle(a, t, began + 2900, 1000 + (moves - 1) * 60, nav, &out);
+        CHECK(log.has("HUD: Route start") == (kind == 0));
+        if (kind) { CHECK(out.v.size() == before); continue; }
+        CHECK(out.v.size() == before + 5 && out.count(hud::kTerminal, 0x227) == bars);   // once, and no bar
+        CHECK(out.v[before].data.size() == 3 + 22 + 2 && out.v[before].data[1] == hud::kF15.street &&
+              out.v[before].data[4] == 'R' && out.v[before].data[24] == 't');
+        CHECK(out.latin1(hud::kF15.dist) == "" && out.latin1(hud::kF15.unit) == "");
+        idle(a, t, began + 3200, 1000, nav, &out);    // hidden, and the text emptied for whoever shows the line next
+        const int street = out.last(0x210, hud::kF15.street);
+        CHECK(log.has("HUD fields hidden") && street > int(before) && out.v[street].data.size() == 5);
+        idle(a, t, t + 6000, 1000, up(), &out);       // the route over: the rpm as before
+        CHECK(a.state() == hud::App::kDrawing && out.latin1(hud::kF15.dist) == "1000" && out.latin1(hud::kF15.unit) == "rpm");
+    }
+}
+
+// the bar without confirmation (a Start), and the checkbox in OPTION > HUD settings > Config that brings the confirmation back
+void barForms() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    int b = out.last(0x227, hud::kF15.bar);
+    const std::vector<uint8_t> bytes = out.v[b].data;
+    CHECK(out.v[b].op == hud::kOpStart && a.code() == hud::kCodeDrawing);   // the texts still show that it answers
+    // the cluster refuses that form: said once, the number goes on
+    for (int i = 0; i < 20; ++i) {
+        idle(a, t, t + 200, 1000 + i * 60, up(), &out);
+        b = out.last(0x227, hud::kF15.bar);
+        a.take(answer(out.v[b], hud::kOpErrorAck), t);
+    }
+    size_t said = 0;
+    for (size_t i = 0; i < log.v.size(); ++i) if (log.v[i].find("cluster error 9 for our 227") != std::string::npos) ++said;
+    CHECK(said == 1 && a.state() == hud::App::kDrawing && !log.has("refused our"));
+    // ticked: the same bytes as a StartResultAck, sent at once although the value stands
+    idle(a, t, t + 1000, 812, up(), &out);
+    const size_t bars = out.count(hud::kTerminal, 0x227);
+    a.setBarAck(true);
+    idle(a, t, t + 400, 812, up(), &out);
+    b = out.last(0x227, hud::kF15.bar);
+    CHECK(out.count(hud::kTerminal, 0x227) == bars + 1 && out.v[b].op == hud::kOpStartResultAck && out.v[b].data == bytes);
+    a.setBarAck(false);
+    idle(a, t, t + 400, 812, up(), &out);
+    CHECK(out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStart);
+    // a cluster that confirms it although not asked is not somebody else drawing
+    for (int i = 0; i < 20; ++i) {
+        idle(a, t, t + 200, 1000 + i * 60, up(), &out);
+        a.take(answer(out.v[out.last(0x227, hud::kF15.bar)]), t);
+    }
+    CHECK(log.has("confirms the bar although not asked") && a.terminal().foreign() == 0 && a.state() == hud::App::kDrawing);
+}
+
+// a gear drawn large: the colour, the shapes, the swap, per area; ends in 05 with 04 emptied, and never a confirmation
+void checkDrawnGear(const Sent& out, size_t from, uint8_t op, size_t shapes) {
+    size_t polygons = 0, swaps = 0;
+    for (size_t i = from; i < out.v.size(); ++i) {
+        const hud::Out& m = out.v[i];
+        if (m.fkt == 0x21D) {
+            ++polygons;
+            CHECK(m.op == op && m.data[4] == 3 && m.data[5] >= 3 && m.data.size() == 6u + 4u * m.data[5]);
+            for (size_t p = 6; p + 3 < m.data.size(); p += 4)      // inside this car's drawing area
+                CHECK(((m.data[p] << 8) | m.data[p + 1]) < 207 && ((m.data[p + 2] << 8) | m.data[p + 3]) < 152);
+        }
+        if (m.fkt == 0x20E) { ++swaps; CHECK(m.op == op && m.data[1] == (swaps == 1 ? 5 : 4) && m.data[3] == (swaps == 1 ? 4 : 5)); }
+    }
+    CHECK(polygons == 2 * shapes && swaps == 2);
+    CHECK(out.last(0x220, 0x04) > out.last(0x21D, 0x04) && out.last(0x220, 0x05) < out.last(0x21D, 0x05));
+}
+
+void gears() {
+    CHECK(hud::gearLetter(0) == 0 && hud::gearLetter(4) == 0 && hud::gearLetter(13) == 0 && hud::gearLetter(15) == 0);
+    CHECK(hud::gearLetter(1) == 'N' && hud::gearLetter(2) == 'R' && hud::gearLetter(3) == 'P');
+    CHECK(hud::gearLetter(5) == '1' && hud::gearLetter(9) == '5' && hud::gearLetter(12) == '8');
+    const char* const all = "PRN12345678";
+    for (const char* c = all; *c; ++c) CHECK(!hud::gearShapes(*c).empty());
+    CHECK(hud::gearShapes(0).empty() && hud::gearShapes('9').empty());
+    hud::World w = up(); w.gear = 8;                                   // the 4th
+    {   // none chosen: heard and logged, the HUD as before
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        idle(a, t, 1000, 812, w, &out);
+        CHECK(log.has("gear 4 (driving.gear 8)") && out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.count(hud::kTerminal, 0x21D) == 0);
+    }
+    {   // A: the gear large, the rpm small; not known: the rpm large again; off again
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setGear('A');
+        idle(a, t, 1000, 812, w, &out);
+        CHECK(out.latin1(hud::kF15.dist) == "D4" && out.latin1(hud::kF15.unit) == "810" && out.count(hud::kTerminal, 0x21D) == 0);
+        w.gear = 2; idle(a, t, t + 600, 812, w, &out);
+        CHECK(out.latin1(hud::kF15.dist) == "R" && out.latin1(hud::kF15.unit) == "810");
+        w.gear = 0; idle(a, t, t + 600, 812, w, &out);
+        CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        w.gear = 8; idle(a, t, t + 600, 812, w, &out);
+        a.setGear(0); idle(a, t, t + 600, 812, w, &out);
+        CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+    }
+    for (int ack = 0; ack < 2; ++ack) {   // B: drawn once per gear, the rpm as before
+        Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0;
+        const uint8_t op = ack ? hud::kOpStartResultAck : hud::kOpStart;
+        w.gear = 8; idle(a, t, 5000, 812, w, &out);
+        CHECK(out.latin1(hud::kF15.dist) == "810" && out.latin1(hud::kF15.unit) == "rpm");
+        checkDrawnGear(out, 0, op, 1);
+        const size_t before = out.v.size();
+        w.gear = 10; idle(a, t, t + 1000, 812, w, &out);               // the 6th, two shapes
+        checkDrawnGear(out, before, op, 2);
+        CHECK(a.state() == hud::App::kDrawing && a.terminal().foreign() == 0);
+        // a route: nothing is sent into the arrow's areas once somebody drew there
+        hud::World nav = w; nav.navActive = true;
+        const size_t route = out.v.size();
+        a.take(foreign(0x21D, 0x04), t); a.take(foreign(0x20E, 0x05), t + 10);
+        idle(a, t, t + 8000, 812, nav, &out);
+        CHECK(out.v.size() == route && log.has("left to who draws now"));
+        idle(a, t, t + 8000, 812, w, &out);                            // over: drawn again
+        CHECK(out.count(hud::kTerminal, 0x20E) == 6 && a.state() == hud::App::kDrawing);
+        a.setGear(0); idle(a, t, t + 600, 812, w, &out);               // unticked: both areas emptied
+        CHECK(out.last(0x220, 0x05) > out.last(0x21D, 0x05) && out.last(0x220, 0x04) > out.last(0x21D, 0x04));
+    }
+    {   // not in one burst with the fields; not when somebody just drew; kept visible by the refresh
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0;
+        w.gear = 8; idle(a, t, 900, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x227) > 0 && out.count(hud::kTerminal, 0x21D) == 0 && !a.gearDrawn());
+        idle(a, t, 1500, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) == 2 && a.gearDrawn());
+        a.take(foreign(0x21D, 0x04), t);
+        w.gear = 9; idle(a, t, t + 900, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) == 2);
+        idle(a, t, t + 400, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) == 4);
+        idle(a, t, t + 3200, 812, w, &out);
+        CHECK(out.last(0x204, 0x05) > out.last(0x20E, 0x04) && out.v[out.last(0x204, 0x05)].data[2] == 1);
+    }
+    {   // a cluster that answers Starts all the same, the gear's answers late from the queue: still ours
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
+        hud::App a(o, out, log); long long t = 0;
+        std::vector<std::pair<long long, hud::In> > due;
+        size_t seen = 0;
+        for (; t < 20000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(1000 + int(t / 10)), t);
+            w.gear = 5 + int(t / 2500);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) if (out.v[seen].fblock == hud::kTerminal)
+                due.push_back(std::make_pair(t + (out.v[seen].fkt == 0x21D || out.v[seen].fkt == 0x20E ? 900 : 200), answer(out.v[seen])));
+            for (size_t i = 0; i < due.size(); ++i) if (due[i].first == t) a.take(due[i].second, t);
+        }
+        CHECK(out.count(hud::kTerminal, 0x20E) >= 14 && a.terminal().foreign() == 0 && a.state() == hud::App::kDrawing);
+    }
+    {   // a full bar at 4000 rpm
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setMaxRpm(4000); idle(a, t, 1000, 2000, up(), &out);
+        CHECK(out.barValue() == 127 && log.has("full bar at 4000 rpm"));
+        a.setMaxRpm(8000); idle(a, t, 2000, 2000, up(), &out);   // changed while drawing: the bar follows
+        CHECK(out.barValue() == 63 && log.has("full bar at 8000 rpm"));
+    }
+    // the choice's file (bar_rpm.hpp): only what the page offers (not an older version's 4000 or 5000); else the options file
+    CHECK(hud::barRpm("6000\n", 1) == 6000 && hud::barRpm("7000", 1) == 7000 && hud::barRpm("8000", 1) == 8000 && hud::barRpmAt(hud::kBarRpmCount - 1) == 8000);
+    static const char* const others[] = {"", "0", "4000", "5000", "6500", "9000", "6000x"};
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; ++i) CHECK(hud::barRpm(others[i], 4500) == 4500);
+}
+
+// ---- the rpm dial (design C) ---------------------------------------------------------------------------------------
+
+long long side(const hud::Point& a, const hud::Point& b, const hud::Point& c) {
+    return (long long)(b.x - a.x) * (c.y - a.y) - (long long)(b.y - a.y) * (c.x - a.x);
+}
+// no two edges that are not neighbours cross: a fill of such a shape leaves no hole
+bool simple(const hud::Shape& s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        for (size_t j = i + 2; j < s.size(); ++j) {
+            if (i == 0 && j + 1 == s.size()) continue;
+            const hud::Point &a = s[i], &b = s[i + 1], &c = s[j], &d = s[(j + 1) % s.size()];
+            const long long p = side(a, b, c), q = side(a, b, d), r = side(c, d, a), u = side(c, d, b);
+            if (((p < 0 && q > 0) || (p > 0 && q < 0)) && ((r < 0 && u > 0) || (r > 0 && u < 0))) return false;
+        }
+    return true;
+}
+double areaOf(const hud::Shape& s) {
+    double sum = 0;
+    for (size_t i = 0; i < s.size(); ++i) { const hud::Point &a = s[i], &b = s[(i + 1) % s.size()]; sum += double(a.x) * b.y - double(b.x) * a.y; }
+    return sum < 0 ? -sum / 2 : sum / 2;
+}
+bool barShown(const Sent& out) { const int i = out.last(0x204, hud::kF15.bar); return i >= 0 && out.v[i].data[2] == 1; }
+
+// as main.cpp's sender: a command goes out every so many ms
+struct SlowSent : Sent {
+    unsigned queued, most;
+    SlowSent() : queued(0), most(0) {}
+    void send(const hud::Out& m) { Sent::send(m); if (++queued > most) most = queued; }
+    unsigned waiting() { return queued; }
+};
+
+void dial() {
+    // the segments: nearest, none at rest, all at the full rpm, and steady at a change
+    CHECK(hud::dialLit(0, 6000, -1) == 0 && hud::dialLit(690, 6000, -1) == 1 && hud::dialLit(2480, 6000, -1) == 5);
+    CHECK(hud::dialLit(6000, 6000, -1) == 12 && hud::dialLit(9000, 6000, -1) == 12 && hud::dialLit(-5, 6000, -1) == 0);
+    CHECK(hud::dialLit(4000, 8000, -1) == 6 && hud::dialLit(3500, 7000, -1) == 6);
+    CHECK(hud::dialLit(760, 6000, 1) == 1 && hud::dialLit(805, 6000, 1) == 2 && hud::dialLit(740, 6000, 2) == 2 && hud::dialLit(695, 6000, 2) == 1);
+    CHECK(hud::dialLit(5000, 6000, 1) == 10 && hud::dialLit(6000, 6000, 11) == 12 && hud::dialLit(0, 6000, 1) == 0);
+    // the shapes: inside the arrow's place, whole, within one command, and more filled with each segment
+    const char* const all = "PRN12345678";
+    double before = 0;
+    for (int lit = 0; lit <= hud::kDialSegments; ++lit) {
+        double filled = 0;
+        for (int half = 0; half < 2; ++half) {
+            const hud::Shape s = hud::dialHalf(half, lit);
+            CHECK(s.size() >= 3 && s.size() <= size_t(hud::kShapePoints) && simple(s));
+            for (size_t i = 0; i < s.size(); ++i) CHECK(s[i].x >= 14 && s[i].x <= 114 && s[i].y >= 0 && s[i].y <= 114);
+            filled += areaOf(s);
+        }
+        CHECK(filled > before + (lit ? 80 : 0));
+        before = filled;
+    }
+    for (const char* c = all; *c; ++c) {                               // the gear clear of the teeth
+        const std::vector<hud::Shape> s = hud::dialShapes(12, *c);
+        CHECK(s.size() == 2 + hud::gearShapes(*c).size());
+        for (size_t i = 2; i < s.size(); ++i) for (size_t k = 0; k < s[i].size(); ++k) {
+            const int x = s[i][k].x - hud::kDialX, y = s[i][k].y - hud::kDialY, r = hud::kDialR - hud::kDialTooth - 5;
+            CHECK(x * x + y * y < r * r);
+        }
+    }
+    CHECK(hud::dialShapes(3, 0).size() == 2);
+    hud::World w = up(); w.gear = 8;
+    for (int ack = 0; ack < 2; ++ack) {   // drawn in the bar's place, once while nothing changes; the bar back when unticked
+        Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'C';
+        hud::App a(o, out, log); long long t = 0;
+        const uint8_t op = ack ? hud::kOpStartResultAck : hud::kOpStart;
+        idle(a, t, 900, 812, w, &out);
+        CHECK(!a.dialDrawn() && barShown(out) && out.barValue() > 0);  // the bar until the dial stands
+        idle(a, t, 9000, 812, w, &out);
+        CHECK(a.dialDrawn() && !a.gearDrawn() && !barShown(out) && out.latin1(hud::kF15.dist) == "810");
+        checkDrawnGear(out, 0, op, 3);
+        CHECK(out.last(0x204, hud::kF15.bar) > out.last(0x20E, 0x04) && out.v[out.last(0x204, 0x05)].data[2] == 1);
+        const size_t bars = out.count(hud::kTerminal, 0x227), styles = out.count(hud::kTerminal, 0x21B);
+        size_t from = out.v.size();
+        idle(a, t, t + 1000, 3000, w, &out);                           // more rpm: drawn again, the bar is not
+        checkDrawnGear(out, from, op, 3);
+        CHECK(out.count(hud::kTerminal, 0x227) == bars && out.count(hud::kTerminal, 0x21B) == styles);
+        from = out.v.size();
+        w.gear = 9; idle(a, t, t + 1000, 3000, w, &out);               // another gear at the same rpm
+        checkDrawnGear(out, from, op, 3);
+        w.gear = 0; idle(a, t, t + 1000, 3000, w, &out);               // not known: the ring stays, empty
+        CHECK(a.dialDrawn());
+        CHECK(a.state() == hud::App::kDrawing && a.terminal().foreign() == 0);
+        a.setGear(0); idle(a, t, t + 1000, 3000, w, &out);
+        CHECK(!a.dialDrawn() && barShown(out) && out.barValue() == 127);
+        CHECK(out.last(0x220, 0x05) > out.last(0x21D, 0x05) && out.last(0x220, 0x04) > out.last(0x21D, 0x04));
+        a.setGear('C'); w.gear = 8; idle(a, t, t + 1000, 3000, w, &out);
+        a.setGear('B'); idle(a, t, t + 1000, 3000, w, &out);           // C to B: the bar beside the number again
+        CHECK(a.gearDrawn() && !a.dialDrawn() && barShown(out) && out.barValue() == 127);
+        // a route: the arrows come, nothing more is drawn; the bar is given back
+        a.setGear('C'); idle(a, t, t + 1000, 3000, w, &out);
+        hud::World nav = w; nav.navActive = true;
+        const size_t drawn = out.count(hud::kTerminal, 0x21D);
+        a.step(nav, t);
+        a.take(foreign(0x21D, 0x04), t + 600); a.take(foreign(0x20E, 0x05), t + 610);
+        t += 620; idle(a, t, t + 6000, 1500, nav, &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) == drawn && !a.dialDrawn());
+        if (!ack) CHECK(log.has("left to who draws now") && barShown(out));
+        idle(a, t, t + 8000, 1500, w, &out);
+        CHECK(a.dialDrawn() && !barShown(out));
+    }
+    for (int ms = 15; ms <= 60; ms += 15) {   // revving on a slow bus, without the dial and with it
+        unsigned most[2]; double perSecond = 0;
+        for (int with = 0; with < 2; ++with) {
+            Lines log; SlowSent out; hud::Options o = drawing(); o.gear = with ? 'C' : 0;
+            hud::App a(o, out, log); long long t = 0;
+            w.gear = 12; size_t swaps = 0;
+            for (; t < 60000; t += 5) {
+                if (t % ms == 0 && out.queued) --out.queued;
+                if (t % 100 == 0) { const int up = int(t % 6000); a.take(rpm(700 + (up < 3000 ? up : 6000 - up) * 5 / 3), t); }
+                if (t % 20 == 0) a.step(w, t);
+                if (t == 30000) swaps = out.count(hud::kTerminal, 0x20E);
+            }
+            most[with] = out.most;
+            perSecond = double(out.count(hud::kTerminal, 0x20E) - swaps) / 2 / 30;
+        }
+        printf("%d ms a command: at most %u waiting without the dial, %u with it, %.1f drawings a second\n", ms, most[0], most[1], perSecond);
+        CHECK(most[1] <= most[0] + 20 && (ms > 45 || most[1] < 64) && (ms > 15 || perSecond >= 2.0));   // the queue holds 128
+    }
+    {   // a cluster that refuses the shapes: the bar comes back and stays, the rpm goes on
+        for (int ack = 0; ack < 2; ++ack) {
+            Lines log; Sent out; hud::Options o = drawing(); o.barAck = ack; o.gear = 'C'; w.gear = 8;
+            hud::App a(o, out, log); long long t = 0; size_t seen = 0;
+            for (; t < 15000; t += 20) {
+                if (t % 100 == 0) a.take(rpm(1000 + int(t / 10)), t);
+                a.step(w, t);
+                for (; seen < out.v.size(); ++seen) {
+                    const hud::Out& m = out.v[seen];
+                    if (m.fkt == 0x21D) a.take(answer(m, hud::kOpErrorAck), t + 5);
+                    else if (m.op != hud::kOpStart) a.take(answer(m), t + 5);
+                }
+            }
+            CHECK(log.has("refuses the dial's shapes") && !a.dialDrawn() && barShown(out) && a.state() == hud::App::kDrawing);
+            CHECK(out.count(hud::kTerminal, 0x20E) == 2);
+        }
+    }
+    {   // iDrive's navigation while the dial is drawn all the time: noticed, although our own shapes go into the same areas
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C'; w.gear = 8;
+        hud::App a(o, out, log); long long t = 0; size_t seen = 0;
+        for (; t < 12000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(800 + int(t % 3000)), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) if (out.v[seen].op != hud::kOpStart) a.take(answer(out.v[seen]), t + 5);
+            if (t >= 10000 && t < 10100) a.take(foreign(t == 10040 ? 0x20E : 0x21D, 0x04), t + 7);
+        }
+        CHECK(log.has("someone else draws in the HUD") && a.state() == hud::App::kAside && barShown(out));
+    }
+}
+
+void othersDraw() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    const size_t drawn = out.v.size();
+    // the iDrive navigation draws: polygons and a buffer swap that are not ours
+    a.take(foreign(0x21D, 0x04), t); a.take(foreign(0x21D, 0x04), t + 10);
+    a.take(foreign(0x20E, 0x04), t + 20); a.take(foreign(0x227, 0x13), t + 30);
+    t += 40;
+    a.step(up(), t);
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "someone else draws");
+    CHECK(log.has("someone else draws in the HUD"));
+    const size_t quiet = out.v.size();
+    CHECK(quiet == drawn);                            // the fields are theirs: not hidden
+    idle(a, t, t + 19000, 812, up(), &out);
+    CHECK(out.v.size() == quiet);                     // 20 s after their last drawing
+    idle(a, t, t + 2000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
+    // our own bar results heard twice (two receivers) are still ours, not someone drawing
+    for (int i = 0; i < 20; ++i, t += 200) {
+        a.take(rpm(900 + i * 50), t); a.step(up(), t);
+        const int b = out.last(0x227, hud::kF15.bar);
+        if (b >= 0) { a.take(answer(out.v[b]), t + 5); a.take(answer(out.v[b]), t + 6); }
+        a.take(rpm(900 + i * 50), t + 100); a.step(up(), t + 100);
+    }
+    CHECK(a.state() == hud::App::kDrawing);
+    // a single stray foreign result changes nothing
+    a.take(foreign(0x21D, 0x04), t);
+    idle(a, t, t + 500, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
+}
+
+void refused() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    // the cluster refuses everything (an F15 whose 6WA has other areas, say)
+    size_t answered = 0;
+    for (; t < 2000; t += 20) {
+        if (t % 100 == 0) a.take(rpm(812), t);
+        a.step(up(), t);
+        for (; answered < out.v.size(); ++answered) a.take(answer(out.v[answered], hud::kOpErrorAck), t + 5);
+    }
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "the cluster refuses our commands");
+    CHECK(log.has("cluster refused our"));
+    const size_t quiet = out.v.size();
+    for (; t < 10000; t += 20) { if (t % 100 == 0) a.take(rpm(812), t); a.step(up(), t); }
+    CHECK(out.v.size() == quiet);
+}
+
+void staleAndDown() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    for (int i = 0; i < 60; ++i, t += 20) a.step(up(), t);   // the engine speed stops coming
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "rpm not fresh");
+    CHECK(out.last(0x204, hud::kF15.area) == int(out.v.size()) - 1);
+    idle(a, t, t + 500, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
+    // iDrive restarts: nothing is sent, not even the hide
+    hud::World down = up(); down.hmiDown = true;
+    const size_t before = out.v.size();
+    idle(a, t, t + 2000, 812, down, &out);
+    CHECK(out.v.size() == before && std::string(a.why()) == "iDrive is restarting");
+}
+
+void stops() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    hud::World stop = up(); stop.stop = true;
+    a.step(stop, t);
+    CHECK(a.state() == hud::App::kStopped);
+    CHECK(out.last(0x204, hud::kF15.area) == int(out.v.size()) - 1);
+    const size_t after = out.v.size();
+    idle(a, t, t + 3000, 812, up(), &out);
+    CHECK(out.v.size() == after);                     // stopped stays stopped
+}
+
+void guidanceActive() {
+    Lines log; Sent out;
+    hud::Options o = drawing(); o.guidanceActive = true;
+    hud::App a(o, out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up(), &out);
+    CHECK(out.count(hud::kNavStd, 0x276) == 1);
+    for (size_t i = 0; i < out.v.size(); ++i)
+        if (out.v[i].fblock == hud::kNavStd) CHECK(out.v[i].op == hud::kOpStatus && out.v[i].varTag == 2 && out.v[i].data[0] == 1);
+    hud::World nav = up(); nav.navActive = true;
+    idle(a, t, t + 3200, 812, nav, &out);             // nobody drew for 3 s
+    CHECK(out.count(hud::kNavStd, 0x276) == 2 && out.v.back().data[0] == 0);
+    // after the iDrive navigation drew, our hide leaves its "guidance active" alone
+    idle(a, t, t + 6000, 812, up(), &out);
+    a.take(foreign(0x21D, 4), t); a.take(foreign(0x21D, 4), t); a.take(foreign(0x21D, 4), t); a.take(foreign(0x20E, 4), t);
+    idle(a, t, t + 200, 812, up(), &out);
+    CHECK(out.count(hud::kNavStd, 0x276) == 3);       // the 01 at the second show, no 00 after the iDrive drawing
+    CHECK(log.has("route guidance active stays"));
+}
+
+void asksForRpm() {
+    Lines log; Sent out;
+    hud::Options o; o.getRpm = true;
+    hud::App a(o, out, log);
+    long long t = 0;
+    for (; t < 100000; t += 20) {
+        if (t % 100 == 0) a.take(status(0xCA1, 0x200C, std::vector<uint8_t>(10, 1)), t);
+        a.step(up(), t);
+    }
+    CHECK(out.count(hud::kVehicle, hud::kEngineSpeed2) == 3);
+    CHECK(out.v[0].dst == 0x3002 && out.v[0].op == hud::kOpGet && out.v[0].data.empty());
+    CHECK(log.has("asked 3002 for EngineSpeed2 (read-only Get 1 of 3)"));
+    // once the rpm comes, no more asking; and listening alone sends nothing else
+    for (size_t i = 0; i < out.v.size(); ++i) CHECK(out.v[i].fblock == hud::kVehicle);
+}
+
+void noAnswer() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    idle(a, t, 1000, 812, up());                      // nobody answers
+    CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeStarting);   // not "showing" yet
+    idle(a, t, 6000, 812, up());
+    CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeNoAnswer);
+    CHECK(a.status(t).compare(0, 8, "code=12 ") == 0 && log.has("has not answered our commands"));
+    const size_t before = out.v.size();
+    idle(a, t, 10000, 812, up());
+    CHECK(out.v.size() > before);                     // still drawing: the HUD may show it all the same
+    idle(a, t, 14000, 812, up(), &out);               // the cluster is there after all
+    CHECK(a.code() == hud::kCodeDrawing && log.has("the cluster answers our commands"));
+    idle(a, t, 17000, 812, up());                     // silent again, but not for 5 s yet
+    CHECK(a.code() == hud::kCodeDrawing);
+    idle(a, t, 20000, 812, up());
+    CHECK(a.code() == hud::kCodeNoAnswer);
+    // after making way for the phone an old answer does not count
+    hud::World nav = up(); nav.navActive = true;
+    idle(a, t, 20500, 812, nav, &out);
+    idle(a, t, 26500, 812, up());
+    CHECK(a.code() == hud::kCodeStarting);
+}
+
+void clusterElsewhere() {
+    Lines log; Sent out;
+    hud::App a(drawing(), out, log);
+    hud::In hello = foreign(0xC01, 0); hello.src = 0x0102; hello.op = hud::kOpStatus;
+    a.take(hello, 0);
+    long long t = 0;
+    idle(a, t, 1000, 812, up());
+    CHECK(log.has("cluster answers from 0102"));
+    CHECK(!out.v.empty() && out.v.back().dst == 0x0102);
+}
+
+// the draw guard (draw_guard.hpp) in a folder of its own
+struct GuardFolder {
+    char dir[64];
+    std::string draw, attempt, proven;
+    hud::DrawPaths paths;
+    std::string attemptTmp, provenTmp;
+    GuardFolder() {
+        snprintf(dir, sizeof dir, "/tmp/nbthud-guard-XXXXXX");
+        if (!mkdtemp(dir)) dir[0] = 0;
+        draw = std::string(dir) + "/draw"; attempt = std::string(dir) + "/draw-attempt";
+        proven = std::string(dir) + "/draw-proven";
+        attemptTmp = attempt + ".tmp"; provenTmp = proven + ".tmp";
+        const hud::DrawPaths p = {dir, draw.c_str(), attempt.c_str(), attemptTmp.c_str(), proven.c_str(), provenTmp.c_str()};
+        paths = p;
+    }
+    ~GuardFolder() {
+        unlink(draw.c_str()); unlink(attempt.c_str()); unlink(proven.c_str());
+        unlink(attemptTmp.c_str()); unlink(provenTmp.c_str()); rmdir(dir);
+    }
+    static bool there(const std::string& f) { return access(f.c_str(), F_OK) == 0; }
+    void touch(const std::string& f) { FILE* x = fopen(f.c_str(), "w"); if (x) fclose(x); }
+};
+
+void drawGuard() {
+    {   // the drawn gear has a guard of its own: the rpm alone does not mark it, and without its mark no gear is drawn
+        GuardFolder g;
+        g.touch(g.draw);
+        hud::DrawGuard guard(g.paths);
+        CHECK(guard.start() == hud::DrawGuard::kFresh);
+        const hud::DrawPaths nowhere = {"/tmp/nbthud-none", "/tmp/nbthud-none/a", "/tmp/nbthud-none/b", "/tmp/nbthud-none/c",
+                                        "/tmp/nbthud-none/d", "/tmp/nbthud-none/e"};
+        hud::DrawGuard broken(nowhere);
+        for (int kind = 0; kind < 2; ++kind) {
+            Lines log; Sent out; hud::Options o = drawing(); o.gear = 'B';
+            hud::App a(o, out, log); long long t = 0;
+            a.setGearGuard(kind ? &broken : &guard);
+            hud::World w = up();
+            idle(a, t, 2000, 812, w, &out);
+            if (!kind) CHECK(!GuardFolder::there(g.attempt));          // no gear known yet: the rpm only
+            w.gear = 8; idle(a, t, 4000, 812, w, &out);
+            CHECK(a.gearDrawn() == !kind && (out.count(hud::kTerminal, 0x21D) != 0) == !kind && a.state() == hud::App::kDrawing);
+            if (!kind) CHECK(GuardFolder::there(g.attempt));
+            else CHECK(log.has("gear-attempt could not be written"));
+        }
+        {   // the dial's guard is its own too: nothing drawn without its mark, and the bar stays
+            Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C';
+            hud::App a(o, out, log); long long t = 0;
+            a.setGearGuard(&guard); a.setDialGuard(&broken);
+            hud::World w = up(); w.gear = 8;
+            idle(a, t, 4000, 812, w, &out);
+            CHECK(!a.dialDrawn() && out.count(hud::kTerminal, 0x21D) == 0 && barShown(out) && log.has("dial-attempt could not"));
+        }
+        hud::DrawGuard next(g.paths);                                  // the head unit did not survive it
+        CHECK(next.start() == hud::DrawGuard::kTripped && !GuardFolder::there(g.draw));
+    }
+    {   // a fresh install: the mark goes down before the first command, and 2 minutes of drawing prove it
+        GuardFolder g;
+        CHECK(g.dir[0]);
+        g.touch(g.draw);
+        hud::DrawGuard guard(g.paths);
+        CHECK(guard.start() == hud::DrawGuard::kFresh && GuardFolder::there(g.draw));
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        a.setGuard(&guard);
+        long long t = 0;
+        idle(a, t, 1000, 812, up(), &out);
+        CHECK(a.state() == hud::App::kDrawing && GuardFolder::there(g.attempt) && guard.armed());
+        bool proved = false;
+        for (; t < 125000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(812), t);
+            a.step(up(), t);
+            proved = guard.tick(a.state() == hud::App::kDrawing, t) || proved;
+        }
+        CHECK(proved && guard.proven() && GuardFolder::there(g.proven) && !GuardFolder::there(g.attempt));
+        // the next start draws without a mark
+        hud::DrawGuard next(g.paths);
+        CHECK(next.start() == hud::DrawGuard::kProven && next.open() && !GuardFolder::there(g.attempt));
+    }
+    {   // the head unit went down while drawing: the next start switches the HUD rpm off
+        GuardFolder g;
+        g.touch(g.draw); g.touch(g.attempt);
+        hud::DrawGuard guard(g.paths);
+        CHECK(guard.start() == hud::DrawGuard::kTripped);
+        CHECK(!GuardFolder::there(g.draw) && !GuardFolder::there(g.attempt));
+        // switched on again: one more try, with a new mark
+        CHECK(guard.open() && GuardFolder::there(g.attempt));
+    }
+    {   // switched off by hand before the proof: nothing to switch off, the attempt is cleared
+        GuardFolder g;
+        g.touch(g.attempt);
+        hud::DrawGuard guard(g.paths);
+        CHECK(guard.start() == hud::DrawGuard::kCleared && !GuardFolder::there(g.attempt));
+    }
+    {   // aside time does not count towards the proof, and listening alone writes no mark
+        GuardFolder g;
+        hud::DrawGuard guard(g.paths);
+        CHECK(guard.start() == hud::DrawGuard::kFresh);
+        Lines log; Sent out;
+        hud::App a(hud::Options(), out, log);
+        a.setGuard(&guard);
+        long long t = 0;
+        idle(a, t, 5000, 812, up());
+        CHECK(!GuardFolder::there(g.attempt) && out.v.empty());
+        for (long long s = 0; s < 300000; s += 1000) CHECK(!guard.tick(false, s));
+        CHECK(guard.drawnMs() == 0);
+    }
+    {   // a mark that cannot be written: the HUD stays empty
+        GuardFolder g;
+        const hud::DrawPaths bad = {"/nonexistent-nbthud", g.draw.c_str(), "/nonexistent-nbthud/draw-attempt",
+                                    "/nonexistent-nbthud/draw-attempt.tmp", "/nonexistent-nbthud/draw-proven",
+                                    "/nonexistent-nbthud/draw-proven.tmp"};
+        hud::DrawGuard guard(bad);
+        guard.start();
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        a.setGuard(&guard);
+        long long t = 0;
+        idle(a, t, 3000, 812, up());
+        CHECK(a.state() == hud::App::kListening && log.has("draw-attempt could not be written"));
+        for (size_t i = 0; i < out.v.size(); ++i) CHECK(out.v[i].fblock != hud::kTerminal);
+    }
+}
+
+}
+
+int main() {
+    decoding();
+    options();
+    listenOnly();
+    drawSwitch();
+    noEngineSpeed();
+    drawsTheRpm();
+    stepsAside();
+    handsOver();
+    routeStart();
+    barForms();
+    gears();
+    dial();
+    othersDraw();
+    refused();
+    staleAndDown();
+    stops();
+    guidanceActive();
+    asksForRpm();
+    noAnswer();
+    clusterElsewhere();
+    drawGuard();
+    printf("%d nbt-hud checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

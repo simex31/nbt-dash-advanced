@@ -1,0 +1,223 @@
+# Four jobs (docs/BUILD.md):
+#   tests      on every push: the PC tests (tools/run_tests.sh). Needs nothing private.
+#   toolchain  on a push to main, a version tag and a manual run (Actions > build > Run workflow, on any branch): unpacks
+#              local.7z (QNX650/, qnxconfig/, hmi-libs/), runs tools/check_toolchain.py, builds the head unit payload
+#              (apps/nbt-dash/build.py) and uploads it as an artifact. A push to another branch only runs the tests, so
+#              the 500 MB archive is not fetched for every work-in-progress push. Skipped, not failed, while the password
+#              secret and the archive are missing; a version tag fails without them.
+#   installer  after both, when there is a build: the installer .exe and Python zip with both payloads inside
+#              (installer/build_release.py), as an artifact.
+#   release    only on a push to main: tags the commit with the next version (tools/next_version.sh: the last number
+#              goes up by one) and publishes them as a pre-release. Pushing a tag v<version> yourself does the same with
+#              that version, for example v0.2.0; the next push to main then makes v0.2.1. Other branches only build.
+# The same archive and secret names as simex31/nbt-aacp, so the archive made for that repo works here too
+# (Settings > Secrets and variables > Actions > Secrets):
+#   RES_7Z_PASSWORD   the archive's password (needed)
+#   VM_ARCHIVE_URL    where local.7z is downloaded from (optional: without it, local.7z is taken from this private
+#                     repository's release tagged "toolchain", so it needs no other place to live)
+# No pull_request trigger, so code from other people's pull requests never gets the secrets.
+# A push that only changes docs or Markdown runs nothing: on main it would publish the same installer under a new number.
+# NOTICE.md and the PolyForm licence still count, they ship in the release. (Paths are not checked for a pushed tag.)
+# Actions are pinned to a commit (the version in the comment) and pip packages to one version, because the toolchain job
+# holds the archive password and BMW's and QNX's files: a moved tag or a new release cannot change what runs there.
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']   # not the "toolchain" tag, which only holds local.7z
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - 'NOTICE.md'
+      - 'LICENSE-*'
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}   # never stop main in the middle of a release
+
+permissions:
+  contents: read   # also lets the job download this repository's own release assets
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803   # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1   # v6.3.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet pillow==13.0.0
+      - run: sh tools/run_tests.sh
+
+  toolchain:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      built: ${{ steps.secrets.outputs.ok }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the password only in the two steps that need it, not in the whole job
+      - name: Secrets set?
+        id: secrets
+        env:
+          VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
+          RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$RES_7Z_PASSWORD" ]; then
+            echo "::notice::RES_7Z_PASSWORD is not set: no head unit toolchain check (docs/BUILD.md)"
+          elif [ -n "$VM_ARCHIVE_URL" ] || gh release view toolchain -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx local.7z; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no local.7z: set VM_ARCHIVE_URL or attach local.7z to a release tagged toolchain (docs/BUILD.md)"
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && ! grep -q '^ok=1' "$GITHUB_OUTPUT"; then
+            echo "::error::a release needs the toolchain archive and its password (docs/BUILD.md)"; exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803   # v6.1.0
+        if: steps.secrets.outputs.ok
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1   # v6.3.0
+        if: steps.secrets.outputs.ok
+        with:
+          python-version: '3.12'
+      # before the archive is unpacked, so pip's install never runs next to its files
+      - name: Pillow
+        if: steps.secrets.outputs.ok
+        run: python -m pip install --quiet pillow==13.0.0
+      - name: Files in local/ from local.7z
+        if: steps.secrets.outputs.ok
+        env:
+          VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
+          RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/local" local
+          if [ -n "$VM_ARCHIVE_URL" ]; then curl -fsSL -o "$RUNNER_TEMP/local.7z" "$VM_ARCHIVE_URL"
+          else gh release download toolchain -R "$GITHUB_REPOSITORY" -p local.7z -D "$RUNNER_TEMP"; fi
+          7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/local" "$RUNNER_TEMP/local.7z"
+          rm "$RUNNER_TEMP/local.7z"
+          libs=$(find "$RUNNER_TEMP/local" -type d -name hmi-libs | head -n 1)
+          if [ -z "$libs" ]; then echo "local.7z has no hmi-libs/"; exit 1; fi
+          shopt -s dotglob
+          mv "$(dirname "$libs")"/* local/
+          rm -rf "$RUNNER_TEMP/local"
+          # only names, never contents: the archive holds licensed files and BMW's libraries
+          ls local local/hmi-libs
+      - name: Toolchain check
+        if: steps.secrets.outputs.ok
+        run: python tools/check_toolchain.py
+      - name: Head unit build
+        if: steps.secrets.outputs.ok
+        run: |
+          set -o pipefail
+          # errors as annotations too: they can be read without the run's log
+          python apps/nbt-dash/build.py 2>&1 | tee build.log || {
+            grep -iE "error|undefined|exceeds|not found" build.log | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }
+      - name: Upload the payload
+        if: steps.secrets.outputs.ok
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: nbt-dash-payload-${{ github.run_number }}
+          path: build/nbt-dash/payload/
+          if-no-files-found: error
+          retention-days: 1   # only the installer job of this run needs it
+      - name: NBT HUD build
+        if: steps.secrets.outputs.ok
+        run: |
+          set -o pipefail
+          python apps/nbt-hud/build.py 2>&1 | tee hud-build.log || {
+            grep -iE "error|undefined|exceeds|not found" hud-build.log | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          }
+      - name: Upload the NBT HUD payload
+        if: steps.secrets.outputs.ok
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: nbt-hud-payload-${{ github.run_number }}
+          path: build/nbt-hud/payload/
+          if-no-files-found: error
+          retention-days: 1
+
+  installer:
+    needs: [tests, toolchain]
+    if: needs.toolchain.outputs.built == '1'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803   # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1   # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
+        with:
+          name: nbt-dash-payload-${{ github.run_number }}
+          path: build/nbt-dash/payload
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
+        with:
+          name: nbt-hud-payload-${{ github.run_number }}
+          path: build/nbt-hud/payload
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            git ls-remote --tags origin > "$RUNNER_TEMP/tags"
+            version=$(sh tools/next_version.sh "$GITHUB_SHA" < "$RUNNER_TEMP/tags")
+          else version="build-$GITHUB_RUN_NUMBER"; fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+      - name: Installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m pip install --quiet -r installer/requirements.txt paramiko==3.5.1 pyinstaller==6.22.3
+          python installer/build_release.py --version "$VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f   # v6.0.0
+        with:
+          name: nbt-dash-installer-${{ github.run_number }}
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7   # a release keeps its own copy; this one is for trying a branch build
+
+  release:
+    needs: installer
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # only this job may publish
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131   # v7.0.0
+        with:
+          name: nbt-dash-installer-${{ github.run_number }}
+          path: release
+      - name: Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          version: ${{ needs.installer.outputs.version }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          if gh release view "v$version" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::v$version is already published: left as it is"; exit 0   # this run was started again
+          fi
+          {
+            echo "Windows: run \`NBT-Dash-Installer-$version.exe\`. macOS and Linux: unpack \`NBT-Dash-Installer-$version-python.zip\` and see docs/BUILD.md."
+            echo
+            echo "Both apps are inside: pick NBT Dash or NBT HUD at the top. For noncommercial use only (NOTICE.md)."
+          } > notes.md
+          # makes the tag too, on this commit, when it does not exist yet
+          gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "NBT Dash $version" --notes-file notes.md --generate-notes release/*

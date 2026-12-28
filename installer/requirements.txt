@@ -1,0 +1,2 @@
+# the NBT's old SSH server only offers ssh-rsa host keys, which paramiko 4 no longer accepts
+paramiko>=3.4,<4
