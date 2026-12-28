@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// nbt-hud's files: the install folder on flash, next to NBT Dash's, and its small files in RAM (/fs/ram3)
+#ifndef APPS_NBT_HUD_RAM_FILES_H
+#define APPS_NBT_HUD_RAM_FILES_H
+#define NBTHUD_HOME "/var/opt/hmi/data/rw/Plugins/NbtHud"
+#define NBTHUD_DRAW NBTHUD_HOME "/draw"          // the HUD rpm is switched on (the page's button, or the installer)
+#define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's OPTION > HUD settings > Config)
+#define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B or C, no file: none (OPTION > HUD settings > Config)
+#define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (OPTION > HUD settings > Bar max rpm)
+#define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
+// the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
+#define NBTHUD_DRAW_ATTEMPT NBTHUD_HOME "/draw-attempt"
+#define NBTHUD_DRAW_PROVEN NBTHUD_HOME "/draw-proven"
+// the same for the drawn gear (design B)
+#define NBTHUD_GEAR_ATTEMPT NBTHUD_HOME "/gear-attempt"
+#define NBTHUD_GEAR_PROVEN NBTHUD_HOME "/gear-proven"
+// and for the rpm dial (design C)
+#define NBTHUD_DIAL_ATTEMPT NBTHUD_HOME "/dial-attempt"
+#define NBTHUD_DIAL_PROVEN NBTHUD_HOME "/dial-proven"
+#define RAM3_NBTHUD_LOADED "/fs/ram3/nbthud-loaded"
+#define RAM3_NBTHUD_LAUNCHED "/fs/ram3/nbthud-launched"   // the service was started in this boot
+#define RAM3_NBTHUD_PAGE_LOG "/fs/ram3/nbthud-page.log"
+#define RAM3_NBTHUD_GEAR "/fs/ram3/nbthud-gear"          // iDrive's driving.gear, written by the plugin at each change
+#define RAM3_NBTHUD_LOG "/fs/ram3/nbthud.log"
+#define RAM3_NBTHUD_OUT "/fs/ram3/nbthud.out"             // the service's stdout and stderr, cut at 256 KB on each start
+#define RAM3_NBTHUD_STATUS "/fs/ram3/nbthud-status"
+#define RAM3_NBTHUD_STOP "/fs/ram3/nbthud-stop"
+#define RAM3_NBTHUD_LOCK "/fs/ram3/nbthud.lock"
+#endif

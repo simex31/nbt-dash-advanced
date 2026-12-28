@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a title, what the service
+// nbt_hud is doing (its status line's code), and the HUD rpm switch, which the toolbar button turns over. Behind the
+// OPTION button: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm and
+// About. The page also passes iDrive's driving.gear on to the service, from 5 s after iDrive created
+// it, shown or not.
+//
+// Resource rules, as NBT Dash's page (apps/nbt-dash/page/dash.hpp): no heap, the status line opened, read (at most
+// 255 bytes) and closed in one go every 500 ms and only while the page is shown, a switch file written only on a
+// press of its button or checkbox. The page does not start or stop the service: the plugin's entry starts it once per boot.
+#ifndef APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
+#define APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
+
+#include "apps/nbt-hud/bar_rpm.hpp"
+#include "apps/nbt-hud/codes.hpp"
+#include "apps/nbt-hud/page/plan.hpp"
+#include "apps/nbt-hud/ram_files.h"
+#include "platform/idrive/option_pages.hpp"
+#include "platform/idrive/wakeup.hpp"
+#include "platform/wrapper-page/screen.hpp"
+#include "platform/wrapper-page/session.hpp"
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifndef NBTHUD_PAGE_STATUS
+#define NBTHUD_PAGE_STATUS RAM3_NBTHUD_STATUS
+#define NBTHUD_PAGE_DRAW NBTHUD_DRAW
+#define NBTHUD_PAGE_BAR_ACK NBTHUD_BAR_ACK
+#define NBTHUD_PAGE_GEAR NBTHUD_GEAR
+#define NBTHUD_PAGE_BAR_RPM NBTHUD_BAR_RPM
+#define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
+#define NBTHUD_PAGE_GEAR_AFTER_MS 5000
+#endif
+#ifndef NBTHUD_PAGE_HOME
+#define NBTHUD_PAGE_HOME NBTHUD_HOME
+#endif
+
+namespace wrapper_page {
+
+class HudScreen : public Screen {
+public:
+    enum { read_every_ms = 500, stale_ms = 6000 };
+
+    HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), options_(run, this),
+                  gearClock_(gearDue, this), gear_(-1), gearAsked_(false) { last_[0] = 0; }
+
+    // OPTION > HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
+    // dispatcher (platform/idrive/option_pages.hpp)
+    void attach(bmw::PluginApp& page) {
+        options_.attach(page);
+        options_.onShown(hud_page::OptionIds::about, kAbout);
+        options_.onShown(hud_page::OptionIds::config, kConfig);
+        options_.onAction(hud_page::OptionIds::gear_a, kGearA);
+        options_.onAction(hud_page::OptionIds::gear_b, kGearB);
+        options_.onAction(hud_page::OptionIds::gear_c, kGearC);
+        options_.onShown(hud_page::OptionIds::bar_rpm, kBarRpm);
+        for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
+            options_.onAction(hud_page::OptionIds::bar_rpm_pick + i, kBarRpmPick + i);
+        options_.onAction(hud_page::OptionIds::bar_ack, kBarAck);
+        unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
+        gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
+    }
+    void detach() { gearClock_.close(); options_.close(); }
+    const page_runtime::OptionPages& options() const { return options_; }
+
+    unsigned first() const { return hud_page::Plan::first; }
+    unsigned count() const { return hud_page::Plan::models; }
+    unsigned readings() const { return 0; }
+
+    void enter() { read_ms_ = 0; on_ = access(NBTHUD_PAGE_DRAW, F_OK) == 0; }
+
+    // the toolbar button: the HUD rpm on or off. The service reads the file every second
+    void press() {
+        on_ = turn(NBTHUD_PAGE_DRAW, on_);
+    }
+
+    // every tick while shown: the status line, at most every 500 ms; one that stands still for 6 s is a service gone
+    void expire(uint64_t now_ms) {
+        if (read_ms_ && now_ms - read_ms_ < read_every_ms) return;
+        read_ms_ = now_ms;
+        char text[256] = {0};
+        const int fd = open(NBTHUD_PAGE_STATUS, O_RDONLY);
+        if (fd >= 0) {
+            const ssize_t n = read(fd, text, sizeof text - 1);
+            close(fd);
+            text[n > 0 ? n : 0] = 0;
+        }
+        if (strcmp(text, last_)) {
+            strncpy(last_, text, sizeof last_ - 1);
+            last_[sizeof last_ - 1] = 0;
+            changed_ms_ = now_ms;
+        }
+        int code = hud::kCodeNotRunning;
+        if (!strncmp(text, "code=", 5)) code = atoi(text + 5);
+        if (code < 0 || code >= hud::kCodeCount || !text[0]) code = hud::kCodeNotRunning;
+        // a stopped service writes its last line once; anything else that stands still is gone
+        if (code != hud::kCodeStopped && now_ms - changed_ms_ > stale_ms) code = hud::kCodeNotRunning;
+        code_ = code;
+    }
+
+    void select(const WrapperData&, unsigned* ids) {
+        ids[0] = hud_page::Plan::title_image;
+        ids[1] = hud_page::Plan::state_image + code_;
+        ids[2] = hud_page::Plan::switch_image + (on_ ? 1 : 0);
+    }
+    void blank(unsigned* ids) {
+        ids[0] = hud_page::Plan::title_image;
+        ids[1] = hud_page::Plan::state_image + hud::kCodeNotRunning;
+        ids[2] = hud_page::Plan::switch_image;
+    }
+
+    int code() const { return code_; }
+    bool on() const { return on_; }
+
+private:
+    enum Job { kAbout, kConfig, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
+               kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount };
+
+    // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The toolbar
+    // button comes here under the page lock, so only this file is flushed, not the whole file system
+    static bool turn(const char* path, bool on) {
+        if (on) return !(unlink(path) == 0 || access(path, F_OK) != 0);
+        const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return false;
+        const bool ok = write(fd, "1\n", 2) == 2 && fsync(fd) == 0;
+        return close(fd) == 0 && ok;
+    }
+    // a choice whose text the service reads: replaced in one step, so neither the service nor a power cut meets half
+    static bool choose(const char* path, const char* temporary, const char* text) {
+        return page_guard::write_file(NBTHUD_PAGE_HOME, path, temporary, text);
+    }
+
+    int code_;
+    bool on_;
+    uint64_t read_ms_, changed_ms_;
+    char last_[256];
+    page_runtime::OptionPages options_;
+    page_runtime::Wakeup gearClock_;
+    int gear_;                 // the last driving.gear; only iDrive's delivery uses it
+    bool gearAsked_;
+
+    static void gearDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kSubscribe); }
+
+    // on the page's dispatcher, once. iDrive then tells every change (interval 0, as nbt-aacp on this car); the handler
+    // stays, as the platform's own (page.cpp close)
+    void subscribe(bmw::PluginApp& page) {
+        if (gearAsked_) return;
+        gearAsked_ = true;
+        bmw::BasicString<char> name("driving.gear");
+        const bmw::CdsDelegate handler = {this, gearChanged};
+        page.cdsAddPropertyChangedEventHandler(name, 0, handler);
+        note("CDS driving.gear subscribed");
+    }
+
+    // {"gear":6} to the small RAM file the service reads, whole or not at all
+    static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
+        HudScreen& s = *static_cast<HudScreen*>(object);
+        const unsigned short* p = value.data();
+        int number = 0;
+        for (unsigned i = 0; p && p[i] && i < 40; ++i) {
+            if (p[i] >= '0' && p[i] <= '9') { if (number < 100) number = number * 10 + p[i] - '0'; }
+            else if (number) break;
+        }
+        if (number == s.gear_) return true;
+        if (s.gear_ < 0) note("CDS driving.gear answers");
+        s.gear_ = number;
+        char text[16];
+        const int n = snprintf(text, sizeof text, "%d\n", number);
+        publish(NBTHUD_PAGE_GEAR_NOW, NBTHUD_PAGE_GEAR_NOW ".tmp", text, unsigned(n));
+        return true;
+    }
+
+    static void run(void* owner, unsigned job) {
+        bmw::PluginApp& page = *static_cast<HudScreen*>(owner)->options_.page();
+        if (job == unsigned(kAbout)) about(page);
+        else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
+        else if (job >= unsigned(kBarRpm)) barRpm(page, job);
+        else config(page, job);
+    }
+
+    // HUD settings > Config. The service reads the files twice a second: no restart needed
+    static void config(bmw::PluginApp& page, unsigned job) {
+        typedef hud_page::OptionIds Ids;
+        if (job == unsigned(kBarAck)) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
+        // one gear design at most: ticking one takes the other's place, unticking it leaves none
+        if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC)) {
+            const char design = job == unsigned(kGearA) ? 'A' : job == unsigned(kGearB) ? 'B' : 'C';
+            if (gearDesign() == design) unlink(NBTHUD_PAGE_GEAR);
+            else choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : "C\n");
+        }
+        const char design = gearDesign();
+        page.updateModel(Ids::gear_a_tick, design == 'A');
+        page.updateModel(Ids::gear_b_tick, design == 'B');
+        page.updateModel(Ids::gear_c_tick, design == 'C');
+        page.updateModel(Ids::bar_ack_tick, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
+        // iDrive cuts a line after about 46 characters
+        static const char* const lines[hud_page::OptionIds::config_lines] = {
+            "Confirmation: only if the bar does not move,",
+            "CarPlay arrows can then come 20 s late."};
+        for (unsigned i = 0; i < unsigned(hud_page::OptionIds::config_lines); ++i)
+            page.updateModel(hud_page::OptionIds::config_line + i, lines[i]);
+    }
+
+    // HUD settings > Bar max rpm: always one of them ticked. Ticking another takes its place; pressing the ticked one
+    // keeps it
+    static void barRpm(bmw::PluginApp& page, unsigned job) {
+        if (job >= unsigned(kBarRpmPick)) {
+            char text[8];
+            snprintf(text, sizeof text, "%d\n", hud::barRpmAt(job - kBarRpmPick));
+            choose(NBTHUD_PAGE_BAR_RPM, NBTHUD_PAGE_BAR_RPM ".tmp", text);
+        }
+        char text[8];
+        page_runtime::first_line(NBTHUD_PAGE_BAR_RPM, text, sizeof text);
+        const int now = hud::barRpm(text, hud::kBarRpmDefault);
+        for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
+            page.updateModel(hud_page::OptionIds::bar_rpm_tick + i, hud::barRpmAt(i) == now);
+    }
+
+    static char gearDesign() {
+        char text[4];
+        return page_runtime::first_line(NBTHUD_PAGE_GEAR, text, sizeof text) && text[0] >= 'A' && text[0] <= 'C' ? text[0] : 0;
+    }
+
+    // HUD settings > About, under the title "About NBT HUD": one thing a line, each within the 46 characters iDrive shows
+    static void about(bmw::PluginApp& page) {
+        char version[160];
+        page_runtime::version_line(NBTHUD_PAGE_HOME "/version", NBTHUD_PAGE_HOME "/build-id", version, sizeof version);
+        const char* const lines[hud_page::OptionIds::about_lines] = {
+            version, page_runtime::kAuthor,
+            "Credits: valinet (nbt-aacp, nbt_cluster),",
+            "Kammelleon (myNBT), cosminr86 (F10 dash),",
+            "bryanmishkin (supra-native-hud)",
+            "GPL-3.0; MOST client PolyForm Noncommercial"};
+        for (unsigned i = 0; i < unsigned(hud_page::OptionIds::about_lines); ++i)
+            page.updateModel(hud_page::OptionIds::about_line + i, lines[i]);
+    }
+};
+}
+#endif

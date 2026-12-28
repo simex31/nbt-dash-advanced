@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<plugin>
+  <name>NbtHud</name>
+  <type>App</type>
+  <file>{pluginDir}/libNbtHud.so</file>
+  <config>
+    <autoStart>yes</autoStart>
+    <dependencies>
+      <pluginAppConnector>
+        <type>Etch</type>
+        <id>238</id>
+        <asyncCallbacks>yes</asyncCallbacks>
+      </pluginAppConnector>
+    </dependencies>
+    <parameters>
+      <DescFile>{pluginDir}/NbtHud.xml</DescFile>
+      <TextDBFile>{pluginDir}/NbtHud_ALL_Texts.zip</TextDBFile>
+      <ImageDBFile>{pluginDir}/NbtHud_ALL_Images.zip</ImageDBFile>
+    </parameters>
+  </config>
+</plugin>

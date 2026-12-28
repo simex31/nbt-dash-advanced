@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// nbt_hud: engine rpm in the F15's head-up display (apps/nbt-hud/README.md).
+//
+//   nbt_hud --service        as the installed app starts it: the plugin (libNbtHud.so) starts it once per boot, after
+//                            its startup guard let the plugin load. It waits 20 s for iDrive to settle, reads more
+//                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's button),
+//                            and runs until iDrive goes away, the app is switched off or a stop below
+//   nbt_hud [--draw] [--guidance-active] [--get-rpm] [--max-rpm N] [--minutes N]
+//                            a run by hand over SSH, for a test: ends after --minutes (30)
+//
+// The installed service guards its drawing (draw_guard.hpp): before its first command into the HUD it leaves
+// draw-attempt on flash, and 2 minutes of drawing prove the install's drawing once (draw-proven). A draw-attempt left
+// from an earlier start without the proof switches the HUD rpm off (the draw file goes), so a drawing that took the head
+// unit down cannot come back at every start. A run by hand has no guard: it is not started again by itself.
+//
+// Without --draw (or the draw file) it only listens: it logs which messages of the car's Vehicle block arrive, how
+// often, and the rpm, and sends nothing. Either way it ends at once on /fs/ram3/nbthud-stop, disable_nbthud.txt on a
+// USB stick, the app's "disabled" file or a missing "armed" (the installer's switch off and uninstall), or SIGTERM.
+// Only one runs at a time (an fcntl lock). Exit codes: 0 done, 2 bad options, 3 setup failed, 4 already running.
+//
+// Files in RAM:
+//   /fs/ram3/nbthud.log      the log: 64 KB and .old (core/logfile.hpp), never one line per message
+//   /fs/ram3/nbthud-status   one line, rewritten every 2 s: a code for the page, state, rpm, its age, counters
+//
+// Threads: the DSI callback thread only copies messages into a fixed ring; the main thread runs the logic every
+// 20 ms; one sender thread makes the DSI sends (a DSI send has no timeout: docs/FINDINGS.md), 15 ms apart as
+// nbt_cluster does. The process ends with _exit(): DSI keeps its callbacks until then.
+#include "apps/nbt-hud/draw_guard.hpp"
+#include "apps/nbt-hud/hud.hpp"
+#include "apps/nbt-hud/ram_files.h"
+#include "core/lock.hpp"
+#include "core/logfile.hpp"
+#include "platform/most-dsi/most/client.hpp"
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace {
+
+namespace most = nbt::most;
+
+const char* const kLockFile = RAM3_NBTHUD_LOCK;
+const char* const kStopFile = RAM3_NBTHUD_STOP;
+const char* const kLogFile = RAM3_NBTHUD_LOG;
+const char* const kStatusFile = RAM3_NBTHUD_STATUS;
+const char* const kDisabled = NBTHUD_HOME "/disabled";
+const char* const kArmed = NBTHUD_HOME "/armed";
+const long long kServiceDelayMs = 20000;   // iDrive's start goes first (a plugin's create() that took 20 s stalled it)
+const char* const kMinorFile = "/fs/ram3/nbtdash-most-minor";      // the MOST server version NBT Dash found to work
+// the phone's guidance: nbt-aacp (nbt_cluster reads the same file) and BimmerConnect Lite
+const char* const kNavState[] = {"/fs/ram3/nbt-aa-native/nav.state", "/fs/ram3/bcl-native/nav.state"};
+const char* const kHmiDown[] = {"/fs/ram3/bcl-hmi-down", "/fs/ram3/nbt-aa-hmi-down"};
+const char* const kUsbStop[] = {"/fs/usb0/disable_nbthud.txt", "/fs/usb1/disable_nbthud.txt"};
+
+volatile sig_atomic_t g_signal = 0;
+void onSignal(int) { g_signal = 1; }
+
+long long nowMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+struct FileLog : hud::Log {
+    dash::LogFile file;
+    FileLog() : file(kLogFile) {}
+    void line(const char* text) {
+        const long long t = nowMs();
+        char b[300];
+        snprintf(b, sizeof b, "%7lld.%03lld %s", t / 1000, t % 1000, text);
+        file.line(b);
+    }
+};
+
+// ---- the callback thread's ring -----------------------------------------------------------------------------------
+
+const unsigned kRing = 512;
+pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+hud::In g_ring[kRing];
+unsigned g_head = 0, g_count = 0, g_dropped = 0;
+most::LinkState g_link = most::kDetached;
+
+void keep(const most::View& m) {
+    pthread_mutex_lock(&g_mx);
+    if (g_count == kRing) { ++g_dropped; pthread_mutex_unlock(&g_mx); return; }   // the loop is behind: drop, never grow
+    hud::In& e = g_ring[(g_head + g_count) % kRing];
+    e.src = m.src; e.dst = m.dst; e.fblock = m.fblock; e.inst = m.inst; e.fkt = m.fkt; e.op = m.op;
+    e.data.assign(m.data, m.data + (m.len > 64 ? 64 : m.len));   // nothing we read is longer; a bitmap answer is cut
+    ++g_count;
+    pthread_mutex_unlock(&g_mx);
+}
+void onMessage(const most::View& m, void*) { keep(m); }
+
+// the main loop's side: everything waiting, oldest first, and how many. The buffers are swapped and stay in use, so
+// nothing is allocated or freed while the callback thread waits for the lock. Called with the lock held
+unsigned takeAll(hud::In (&batch)[kRing]) {
+    const unsigned n = g_count;
+    for (unsigned i = 0; i < n; ++i) {
+        hud::In& from = g_ring[(g_head + i) % kRing];
+        hud::In& to = batch[i];
+        to.src = from.src; to.dst = from.dst; to.fblock = from.fblock; to.inst = from.inst; to.fkt = from.fkt;
+        to.op = from.op;
+        to.data.swap(from.data);
+    }
+    g_head = (g_head + n) % kRing;
+    g_count = 0;
+    return n;
+}
+void onLink(most::LinkState s, void*) { pthread_mutex_lock(&g_mx); g_link = s; pthread_mutex_unlock(&g_mx); }
+
+// ---- the sender thread --------------------------------------------------------------------------------------------
+
+most::Client g_most;
+const unsigned kQueue = 128;       // the fields hidden, shown again and a gear drawn are about 60
+pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
+hud::Out g_queue[kQueue];
+unsigned g_qHead = 0, g_qCount = 0, g_qFull = 0, g_sendFailed = 0;
+long long g_sendingSince = 0;       // a send in progress since then (0: none)
+
+struct QueueSink : hud::Sink {
+    void send(const hud::Out& m) {
+        pthread_mutex_lock(&g_mx);
+        if (g_qCount == kQueue) ++g_qFull;
+        else { g_queue[(g_qHead + g_qCount) % kQueue] = m; ++g_qCount; pthread_cond_signal(&g_wake); }
+        pthread_mutex_unlock(&g_mx);
+    }
+    unsigned waiting() {
+        pthread_mutex_lock(&g_mx);
+        const unsigned n = g_qCount + (g_sendingSince ? 1 : 0);
+        pthread_mutex_unlock(&g_mx);
+        return n;
+    }
+};
+
+void* sender(void*) {
+    most::Msg m;                           // kept: its buffer goes round with the queue's
+    m.varVal = 0; m.src = 0; m.hdrTag = 0xFFFFu;
+    for (;;) {
+        pthread_mutex_lock(&g_mx);
+        while (!g_qCount) pthread_cond_wait(&g_wake, &g_mx);
+        hud::Out& o = g_queue[g_qHead];
+        m.txType = o.tx; m.varTag = o.varTag; m.dst = o.dst; m.fblock = o.fblock; m.inst = o.inst; m.fkt = o.fkt;
+        m.opType = o.op;
+        m.data.swap(o.data);
+        g_qHead = (g_qHead + 1) % kQueue; --g_qCount;
+        g_sendingSince = nowMs();
+        pthread_mutex_unlock(&g_mx);
+        const bool ok = g_most.send(m);
+        pthread_mutex_lock(&g_mx);
+        g_sendingSince = 0;
+        if (!ok) ++g_sendFailed;
+        pthread_mutex_unlock(&g_mx);
+        usleep(15000);                     // a few ms between commands, like the NBT's own bursts (nbt_cluster)
+    }
+    return NULL;
+}
+
+// ---- the head unit's state ----------------------------------------------------------------------------------------
+
+bool exists(const char* path) { return access(path, F_OK) == 0; }
+
+// nav.state younger than 15 s with status 1 (guiding) or 3 (rerouting); the wall clock can jump back an hour about
+// 3 min after boot (docs/FINDINGS.md), so a file "from the future" by more than 5 s counts as old
+bool guides(const char* path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    const long age = long(time(NULL) - st.st_mtime);
+    if (age < -5 || age > 15) return false;
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    char line[128];
+    int status = 0;
+    while (fgets(line, sizeof line, f)) if (!strncmp(line, "status=", 7)) status = atoi(line + 7);
+    fclose(f);
+    return status == 1 || status == 3;
+}
+// a small file's first character, 0 when there is none
+char firstChar(const char* path) {
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    char c = 0;
+    const bool ok = read(fd, &c, 1) == 1;
+    close(fd);
+    return ok ? c : 0;
+}
+// iDrive's driving.gear as the plugin last wrote it, 0 when it did not yet
+int gearNumber() {
+    const int fd = open(RAM3_NBTHUD_GEAR, O_RDONLY);
+    if (fd < 0) return 0;
+    char b[8] = {0};
+    const ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    return n > 0 ? atoi(b) : 0;
+}
+bool phoneGuides() { return guides(kNavState[0]) || guides(kNavState[1]); }
+
+void writeStatus(const std::string& s) {
+    const std::string tmp = std::string(kStatusFile) + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    const bool ok = fprintf(f, "%s\n", s.c_str()) > 0;
+    if (fclose(f) == 0 && ok) rename(tmp.c_str(), kStatusFile);
+}
+
+bool readLine(const char* path, std::string& out) {
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    char b[256];
+    const size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    out = b;
+    return true;
+}
+
+}
+
+int main(int argc, char** argv) {
+    hud::Options o;
+    std::string why;
+    const bool service = argc == 2 && !strcmp(argv[1], "--service");
+    if (!service && !hud::parseOptions(argc, argv, o, why)) { fprintf(stderr, "nbt_hud: %s\n", why.c_str()); return 2; }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = &onSignal;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGTERM, &sa, NULL) || sigaction(SIGINT, &sa, NULL)) return 3;
+    signal(SIGHUP, SIG_IGN);            // started over SSH: the session may end first
+    signal(SIGPIPE, SIG_IGN);
+    dash::ReaderLock lock;
+    if (!lock.take(kLockFile)) { fprintf(stderr, "nbt_hud: already running\n"); return 4; }
+    unlink(kStopFile);
+    // the MOST client prints a line per message: never into a log or a terminal
+    const int sink = open("/dev/null", O_WRONLY);
+    if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0) return 3;
+    FileLog log;
+    char line[160];
+    snprintf(line, sizeof line, "nbt_hud start pid=%d, %s", int(getpid()),
+             service ? "the installed service" : "started by hand");
+    log.line(line);
+    const pid_t parent = getppid();
+    const hud::DrawPaths drawPaths = {NBTHUD_HOME, NBTHUD_DRAW, NBTHUD_DRAW_ATTEMPT, NBTHUD_DRAW_ATTEMPT ".tmp",
+                                      NBTHUD_DRAW_PROVEN, NBTHUD_DRAW_PROVEN ".tmp"};
+    hud::DrawGuard guard(drawPaths);
+    const hud::DrawPaths gearPaths = {NBTHUD_HOME, NBTHUD_GEAR, NBTHUD_GEAR_ATTEMPT, NBTHUD_GEAR_ATTEMPT ".tmp",
+                                      NBTHUD_GEAR_PROVEN, NBTHUD_GEAR_PROVEN ".tmp"};
+    hud::DrawGuard gearGuard(gearPaths);
+    const hud::DrawPaths dialPaths = {NBTHUD_HOME, NBTHUD_GEAR, NBTHUD_DIAL_ATTEMPT, NBTHUD_DIAL_ATTEMPT ".tmp",
+                                      NBTHUD_DIAL_PROVEN, NBTHUD_DIAL_PROVEN ".tmp"};
+    hud::DrawGuard dialGuard(dialPaths);
+    if (service) {
+        // before the draw file is read: a drawing the head unit did not survive switches the HUD rpm off
+        const hud::DrawGuard::Start start = guard.start();
+        if (start == hud::DrawGuard::kTripped)
+            log.line("draw guard: the last drawing ended within 2 minutes (the head unit went down or was switched "
+                     "off while drawing): HUD rpm switched off. Switch it on again for one more try");
+        else if (start == hud::DrawGuard::kCleared) log.line("draw guard: an unproven drawing was left, cleared");
+        else log.line(start == hud::DrawGuard::kProven ? "draw guard: drawing proven in this install"
+                                                       : "draw guard: drawing not proven yet in this install");
+    }
+    if (service) {
+        const char design = firstChar(NBTHUD_GEAR);
+        if (design != 'B') unlink(NBTHUD_GEAR_ATTEMPT);   // not drawn any more: nothing to switch off
+        if (design != 'C') unlink(NBTHUD_DIAL_ATTEMPT);
+        if (dialGuard.start() == hud::DrawGuard::kTripped)
+            log.line("draw guard: the rpm dial ended within 2 minutes: Gear C switched off. Tick it again for one more try");
+        if (gearGuard.start() == hud::DrawGuard::kTripped)
+            log.line("draw guard: the drawn gear ended within 2 minutes: Gear B switched off. Tick it again for one more try");
+    }
+    if (service) {
+        std::string text;
+        if (readLine(NBTHUD_OPTIONS, text)) {
+            if (hud::parseOptionLine(text, o, why)) log.line(("options file: " + text.substr(0, 120)).c_str());
+            else log.line(("options file ignored: " + why).c_str());
+        }
+        o.minutes = 0;
+        o.draw = exists(NBTHUD_DRAW);
+        writeStatus("code=1 state=starting");
+        // iDrive's own start first; a stop that comes meanwhile ends it before anything is registered
+        const long long until = nowMs() + kServiceDelayMs;
+        while (nowMs() < until) {
+            if (g_signal || exists(kStopFile) || exists(kDisabled) || !exists(kArmed) || getppid() != parent) {
+                log.line("stopped before the start");
+                writeStatus("code=10 state=stopped");
+                _exit(0);
+            }
+            usleep(250000);
+            char starting[48];   // changes every second: the page takes a status line that stands still for gone
+            snprintf(starting, sizeof starting, "code=1 state=starting in_s=%lld", (until - nowMs()) / 1000);
+            writeStatus(starting);
+        }
+    }
+    if (!getenv("NBT_MOST_MINOR")) {
+        char minor[2] = {'4', 0};
+        if (FILE* f = fopen(kMinorFile, "r")) {
+            const int c = fgetc(f);
+            if (c >= '0' && c <= '4') minor[0] = char(c);
+            fclose(f);
+        }
+        setenv("NBT_MOST_MINOR", minor, 1);
+        snprintf(line, sizeof line, "MOST server 4.%s", minor);
+        log.line(line);
+    }
+    // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
+    // else draws). No Set, no notification request, nothing else is registered
+    if (!g_most.addLinkListener(&onLink, NULL) ||
+        !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
+        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
+        log.line("MOST routes could not be added (exit 3)");
+        return 3;
+    }
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, &sender, NULL) != 0) { log.line("no sender thread (exit 3)"); return 3; }
+    pthread_detach(thread);
+    if (!g_most.start("NBTHUD")) { log.line("the MOST server could not be opened (exit 3)"); return 3; }
+    QueueSink out;
+    hud::App app(o, out, log);
+    if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); }
+    const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
+    long long lastFiles = -1, lastGear = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
+    most::LinkState shownLink = most::kDetached;
+    hud::World w;
+    const char* stopWhy = 0;
+    static hud::In batch[kRing];
+    for (;;) {
+        const long long now = nowMs();
+        unsigned dropped = 0, qFull = 0, failed = 0;
+        long long sending = 0;
+        most::LinkState link;
+        pthread_mutex_lock(&g_mx);
+        const unsigned taken = takeAll(batch);
+        link = g_link; dropped = g_dropped; qFull = g_qFull; failed = g_sendFailed; sending = g_sendingSince;
+        pthread_mutex_unlock(&g_mx);
+        for (unsigned i = 0; i < taken; ++i) app.take(batch[i], now);
+        if (link != shownLink) {
+            snprintf(line, sizeof line, "MOST link: %s", most::linkStateName(link));
+            log.line(line);
+            shownLink = link;
+        }
+        w.linkUp = link == most::kUp;
+        if (lastFiles < 0 || now - lastFiles >= 500) {
+            lastFiles = now;
+            if (service) app.setDraw(exists(NBTHUD_DRAW));
+            app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
+            const char design = firstChar(NBTHUD_GEAR);
+            app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
+            std::string full;
+            if (!readLine(NBTHUD_BAR_RPM, full)) full.clear();
+            app.setMaxRpm(hud::barRpm(full.c_str(), o.maxRpm));
+            w.hmiDown = exists(kHmiDown[0]) || exists(kHmiDown[1]);
+            if (!stopWhy) {
+                if (g_signal) stopWhy = "a signal";
+                else if (exists(kStopFile)) stopWhy = "the stop file";
+                else if (exists(kUsbStop[0]) || exists(kUsbStop[1])) stopWhy = "disable_nbthud.txt on a USB stick";
+                else if (end && now >= end) stopWhy = "the time limit";
+                else if (service && (exists(kDisabled) || !exists(kArmed))) stopWhy = "the app was switched off";
+                else if (service && getppid() != parent) stopWhy = "iDrive went away";
+                else if (sending && now - sending > 5000) stopWhy = "a MOST send hung for 5 s";
+                else if (qFull) stopWhy = "the send queue was full";
+            }
+        }
+        // as often as nbt_cluster looks, so no gear is drawn over a route's first arrow
+        if (lastGear < 0 || now - lastGear >= 100) { lastGear = now; w.gear = gearNumber(); w.navActive = phoneGuides(); }
+        w.stop = stopWhy != 0;
+        app.step(w, now);
+        if (service && guard.tick(app.state() == hud::App::kDrawing, now))
+            log.line("draw guard: 2 minutes of drawing, proven for this install");
+        if (service && gearGuard.tick(app.gearDrawn(), now))
+            log.line("draw guard: 2 minutes of the drawn gear, proven for this install");
+        if (service && dialGuard.tick(app.dialDrawn(), now))
+            log.line("draw guard: 2 minutes of the rpm dial, proven for this install");
+        if (lastStatus < 0 || now - lastStatus >= 2000) {
+            lastStatus = now;
+            char extra[96];
+            snprintf(extra, sizeof extra, " up_s=%lld dropped=%u send_failed=%u", (now - start) / 1000, dropped, failed);
+            writeStatus(app.status(now) + extra);
+        }
+        if (now - lastHealth >= 60000) {
+            lastHealth = now;
+            const most::ClientStats s = g_most.stats();
+            snprintf(line, sizeof line, "MOST %u messages, %u routed, %u bad; ring dropped %u; sends failed %u", s.msgs,
+                     s.routed, s.bad, dropped, failed);
+            log.line(line);
+        }
+        if (app.state() == hud::App::kStopped) {
+            if (stoppedAt < 0) {
+                stoppedAt = now;
+                snprintf(line, sizeof line, "stopping: %s", stopWhy ? stopWhy : "?");
+                log.line(line);
+            }
+            pthread_mutex_lock(&g_mx);
+            const bool idle = !g_qCount && !g_sendingSince;
+            pthread_mutex_unlock(&g_mx);
+            if (idle || now - stoppedAt > 3000) {   // the hide commands out, or given up on after 3 s
+                writeStatus(app.status(now));
+                log.line(idle ? "nbt_hud end" : "nbt_hud end (some commands were still waiting)");
+                _exit(0);
+            }
+        }
+        usleep(20000);
+    }
+}

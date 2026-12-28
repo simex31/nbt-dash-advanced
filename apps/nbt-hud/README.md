@@ -1,0 +1,139 @@
+# NBT HUD
+
+The engine speed as a number in the head-up display, with BMW's distance bar as its gauge, for F-series BMWs with the
+original NBT, a 6WA cluster and the colour HUD.
+
+![The head-up display of an F15: 690 rpm with its bar above the speed](../../docs/images/car-hud-f15.jpg)
+
+*Version 0.1.6 in a 2014 X5 30d, engine idling. The gear display and the bar's current form came later and were not tried
+in a car yet.*
+
+| Listening only, as after a fresh install | Showing the engine speed |
+|---|---|
+| ![NBT HUD page: listening only, HUD rpm off](../../docs/images/emu-hud-listening.png) | ![NBT HUD page: showing the engine speed in the HUD](../../docs/images/emu-hud-drawing.png) |
+
+*Its page in the original iDrive, in an [emulator](../../docs/EMULATOR.md). The status on the right was set by hand.*
+
+## Install and use
+
+Install it with the installer as described in the [main README](../../README.md#install); it is independent of NBT Dash.
+In a terminal, add `--app nbt-hud`:
+
+```
+python installer/nbtdash.py install --app nbt-hud
+python installer/nbtdash.py reboot --app nbt-hud      # or hold the volume button for about 30 s
+python installer/nbtdash.py logs --app nbt-hud        # did EngineSpeed2 come?
+python installer/nbtdash.py hud-on --app nbt-hud      # only then; parked, no route running
+python installer/nbtdash.py hud-off --app nbt-hud
+python installer/nbtdash.py save-logs --app nbt-hud
+python installer/nbtdash.py disable --app nbt-hud     # the service stops at once, the page after a restart
+python installer/nbtdash.py uninstall --app nbt-hud   # two steps, with an iDrive restart between
+```
+
+A fresh install **only listens**. The page's toolbar button or `hud-on` switches the HUD rpm on; an update keeps the
+switch as it was.
+
+## Options
+
+The controller's OPTION button on the page opens **HUD settings**. A change counts at once and survives an update.
+
+- **Config**: the gear display (Gear A, B or C, or none) and **Bar with confirmation**, only for a HUD whose bar does not
+  move.
+- **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
+- **About**: version, credits and licences.
+
+![Drawing of the three designs: A with D4 as large text and the rpm small beside it, B with a large 4 beside the rpm, C with the 4 in a round rpm dial](../../docs/images/hud-gear-designs.png)
+
+*A drawing of what Gear A, B and C are meant to show, not a photo. Place, size and colour can differ in a car.*
+
+| Design | Shows |
+|---|---|
+| Gear A | the gear as the large text ("D4"), the rpm as the small one |
+| Gear B | the gear number drawn where the navigation arrow stands, the rpm as before |
+| Gear C | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
+
+D, S and M cannot be told apart.
+
+**Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
+
+- `--max-rpm N`: a full bar, while nothing is chosen under Bar max rpm.
+- `--get-rpm`: ask for the engine speed when it has not come by itself for 30 s (a read-only Get, at most 3).
+- `--guidance-active`: also tell the cluster "route guidance active" while drawing. Try it only if the HUD stays empty.
+
+## How it works
+
+| Part | What it does |
+|---|---|
+| `libNbtHud.so`, the page | an iDrive plugin under Vehicle information; shows the service's state and switches the HUD rpm |
+| `nbt_hud`, the service | started by the plugin once per boot; listens on MOST and, while switched on, writes into the HUD |
+
+The service is a process of its own, so a fault in it cannot stop iDrive. It ends at once when the app is switched off or
+uninstalled, when a USB stick with `disable_nbthud.txt` is plugged in, or when iDrive goes away.
+
+**Engine speed.** The car sends it on MOST (05/00, function 0x0CD0): two bytes, big endian, quarter rpm, about 10 times a
+second.
+
+**Drawing.** The rpm goes into the fields BMW's navigation uses: distance (0x10), its unit (0x0D) and the distance bar
+(0x13). The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
+in case a Check Control message hid them.
+
+**Stepping aside.** The service sends nothing while
+
+- the phone guides, and for 5 s after it
+- iDrive's navigation or a phone app draws into the HUD, and for 20 s after its last drawing
+- iDrive restarts, or the engine speed is older than 1 s
+- the cluster refused 5 commands in a row; then until the next start
+
+When a route starts, its fields are hidden after 3 s, and only if nobody else drew into them.
+
+**The page's status.** "Showing" means the cluster confirms the commands. After 5 s without a confirmation the page says
+"no answer from the HUD: it may show nothing", and the service keeps drawing.
+
+**Draw guard.** The startup guard only proves the app's start, so drawing proves itself too: `draw-attempt` is written
+before the first command, and `draw-proven` after 2 minutes of drawing. If the head unit or the car goes off before
+that, the HUD rpm is off at the next start; switch it on again for one more try. Gear B and Gear C have a guard of
+their own that works the same way.
+
+**The dial (Gear C)** has 12 segments up to Bar max rpm. It is redrawn only when a segment or the gear changes and the
+send queue is empty, up to about twice a second. If the cluster refuses its shapes twice, the bar comes back until the
+next start.
+
+## Reading the log
+
+```
+   41.230 nbt_hud start pid=123456, the installed service
+   61.402 MOST link: up
+   61.533 05/00 CD0 first heard: from 3002 to 200C, 2 bytes: 0C B0 (EngineSpeed2)
+   71.240 05/00 in 10 s: EngineSpeed2 100 (10.0/s) rpm 790..2310 last 812; CA1 10.0/s; ...
+   90.003 HUD rpm switched on
+   90.010 HUD: drawing
+   90.120 the cluster answers our commands
+```
+
+- `no EngineSpeed2`: the car does not send it by itself. Try `--get-rpm`.
+- `the cluster has not answered our commands for 5 s`: look at the HUD. If it is empty, try `--guidance-active`; the
+  cluster may also be one without these fields.
+
+Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
+
+## Known limits
+
+- One layout only, the colour HUD's. A 6WB cluster or a plain 6WA has other fields.
+- With "Bar with confirmation" ticked, a CarPlay route's arrows can come up to 20 s late.
+- When a route starts, the last rpm can stand still for up to 3 s.
+- Gear B and C stand where the arrow does. Whether something of them stays beside a route's first arrow was not tried.
+- Gears 6 to 8 follow from the pattern of the lower ones and were not seen yet.
+
+## Build
+
+`python apps/nbt-hud/build.py`, with the setup in [docs/BUILD.md](../../docs/BUILD.md).
+
+| File | What |
+|---|---|
+| `hud.hpp`, `dial.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
+| `draw_guard.hpp` | the draw guard |
+| `main.cpp` | the service on the head unit: MOST client, threads, files and log |
+| `page/`, `panel/layout.py` | the iDrive page and its pictures |
+| `codes.hpp`, `ram_files.h` | status codes and file names both parts share |
+
+The tests are `tests/test_hud.cpp`, `tests/test_hud_page_host.cpp` and `tests/test_hud_install.py`.
