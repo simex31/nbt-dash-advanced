@@ -144,6 +144,13 @@ struct QueueSink : hud::Sink {
     }
 };
 
+// what waits is given up, so that the commands that hide our fields still fit
+void dropWaiting() {
+    pthread_mutex_lock(&g_mx);
+    g_qCount = 0;
+    pthread_mutex_unlock(&g_mx);
+}
+
 void* sender(void*) {
     most::Msg m;                           // kept: its buffer goes round with the queue's
     m.varVal = 0; m.src = 0; m.hdrTag = 0xFFFFu;
@@ -401,6 +408,8 @@ int main(int argc, char** argv) {
         // as often as nbt_cluster looks, so no gear is drawn over a route's first arrow
         if (listening && (lastGear < 0 || now - lastGear >= 100)) { lastGear = now; w.gear = gearNumber(); w.navActive = phoneGuides(); }
         w.stop = stopWhy != 0;
+        // a full queue took no more: without room the last rpm would stay in the HUD. Hidden already: those go out
+        if (stopWhy && qFull && app.shown()) dropWaiting();
         app.step(w, now);
         // switched off: once the fields are hidden and those commands are out, nothing is taken in any more
         if (service && listening && !app.drawing() && !stopWhy && !out.waiting()) {

@@ -601,7 +601,7 @@ void dial() {
         idle(a, t, t + 8000, 1500, w, &out);
         CHECK(a.dialDrawn() && !barShown(out));
     }
-    for (int ms = 15; ms <= 60; ms += 15) {   // revving on a slow bus, without the dial and with it
+    for (int ms = 15; ms <= 240; ms *= 2) {   // revving on a slow bus, without the dial and with it
         unsigned most[2]; double perSecond = 0;
         for (int with = 0; with < 2; ++with) {
             Lines log; SlowSent out; hud::Options o = drawing(); o.gear = with ? 'C' : 0;
@@ -617,7 +617,7 @@ void dial() {
             perSecond = double(out.count(hud::kTerminal, 0x20E) - swaps) / 2 / 30;
         }
         printf("%d ms a command: at most %u waiting without the dial, %u with it, %.1f drawings a second\n", ms, most[0], most[1], perSecond);
-        CHECK(most[1] <= most[0] + 20 && (ms > 45 || most[1] < 64) && (ms > 15 || perSecond >= 2.0));   // the queue holds 128
+        CHECK(most[0] < 40 && most[1] < 40 && (ms > 15 || perSecond >= 2.0));   // the queue holds 128
     }
     {   // a cluster that refuses the shapes: the bar comes back and stays, the rpm goes on
         for (int ack = 0; ack < 2; ++ack) {
@@ -647,6 +647,37 @@ void dial() {
         }
         CHECK(log.has("someone else draws in the HUD") && a.state() == hud::App::kAside && barShown(out));
     }
+}
+
+// a bus that takes 200 ms a command: the newest rpm goes out, old ones do not pile up, and hiding is never crowded out
+void slowBus() {
+    Lines log; SlowSent out;
+    hud::App a(drawing(), out, log);
+    long long t = 0;
+    hud::World nav = up(); nav.navActive = true;
+    for (; t < 300000; t += 20) {
+        if (t % 200 == 0 && out.queued) --out.queued;
+        if (t % 100 == 0) a.take(rpm(800 + int(t / 100 % 200) * 10), t);
+        a.step(t % 30000 < 20000 ? up() : nav, t);     // a route now and then: hidden and shown again
+    }
+    CHECK(out.most < 64);
+    CHECK(out.count(hud::kTerminal, 0x227) > 50);      // and it still draws
+    for (; out.queued || a.state() != hud::App::kDrawing; t += 20) {   // the queue empties
+        if (t % 200 == 0 && out.queued) --out.queued;
+        if (t % 100 == 0) a.take(rpm(1230), t);
+        a.step(up(), t);
+        if (t > 400000) break;
+    }
+    for (const long long end = t + 5000; t < end; t += 20) {
+        if (out.queued) --out.queued;
+        if (t % 100 == 0) a.take(rpm(1230), t);
+        a.step(up(), t);
+    }
+    CHECK(out.latin1(hud::kF15.dist) == "1230" && a.shown());
+    hud::World stop = up(); stop.stop = true;
+    a.step(stop, t);
+    CHECK(a.state() == hud::App::kStopped);
+    CHECK(out.last(0x204, hud::kF15.area) == int(out.v.size()) - 1);
 }
 
 void othersDraw() {
@@ -941,6 +972,7 @@ int main() {
     barForms();
     gears();
     dial();
+    slowBus();
     othersDraw();
     refused();
     staleAndDown();

@@ -548,6 +548,7 @@ public:
         log_.line(on ? "HUD rpm switched on" : "HUD rpm switched off");
     }
     bool drawing() const { return o_.draw; }
+    bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
 
     // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
@@ -623,6 +624,9 @@ public:
             enter(kAside, why, now);
             return;
         }
+        // hidden just now on a slow bus: shown again once those commands are out, so that switching to and fro cannot
+        // fill the send queue
+        if (!shown_ && sink_.waiting()) return;
         if (!shown_ && guard_ && !guard_->open()) {
             // no mark on flash, no drawing: a drawing that took the head unit down could not be told apart
             refused_ = true;
@@ -838,8 +842,10 @@ private:
     }
     void update(long long now) {
         if (lastDraw_ >= 0 && now - lastDraw_ < kEveryMs) return;
+        // nothing new until everything before it went out: on a slow bus the HUD gets the newest rpm less often, instead
+        // of a queue of old ones that fills up
+        if (sink_.waiting()) return;
         const uint16_t k = term_.kombi();
-        const bool free = sink_.waiting() == 0;
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
             send(visible(k, kF15.area, true), now);
             send(visible(k, kF15.dist, true), now);
@@ -871,8 +877,7 @@ private:
         }
         const int want = wanted();
         const bool dial = want >= kDialKey;
-        // the dial waits until everything before it went out, so the send queue cannot fill up however slow the bus is
-        const bool ready = !dial || (free && (dialMs_ < 0 || now - dialMs_ >= kDialEveryMs));
+        const bool ready = !dial || dialMs_ < 0 || now - dialMs_ >= kDialEveryMs;
         if (want != drawn_ && ready && (!want || mayDrawGear(now))) {
             if (dial) drawDial(want, now); else if (want) drawGear(now); else eraseGear(now);
             any = true;
