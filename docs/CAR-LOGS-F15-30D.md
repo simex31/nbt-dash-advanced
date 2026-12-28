@@ -1,0 +1,122 @@
+# What the first car's logs show
+
+One car: a 2014 X5 30d (F15) with the original NBT, N57 diesel, ZF 8-speed automatic, xDrive, 6WA cluster and colour
+HUD. Both apps were version 0.1.6. No value here has been compared with ISTA.
+
+- **Proven**: in the logs or a photo of this car, with only one explanation.
+- **Likely**: fits the logs, but another explanation is possible.
+- **Open**: not shown, or contradictory.
+
+## Control units
+
+From `22 F150`, the first three data bytes:
+
+| Address | Unit | Index | Value file |
+|---|---|---|---|
+| 0x12 | engine, SGBD `D70BX7A0` | `0F1FA0` | `engine-dde7-bx7.cfg` |
+| 0x18 | gearbox 8HP, SGBD `GSB231` | `0F14B0` | `gearbox-zf8hp.cfg` |
+| 0x19 | transfer case | `0F1480` | none |
+| 0x29 | stability control | `0F1BD0` | none |
+| 0x1C | chassis management | `0F1650` | none |
+
+An N57 can be a `D70BX7A0`, so the value file goes by the index, never by the engine's name.
+
+## Proven on this car
+
+| What | Evidence |
+|---|---|
+| The original NBT passes diagnostic requests through its MOST tunnel | 419 requests, 420 answers |
+| It reaches the gearbox, transfer case, stability control and chassis management, not only the engine | `F150` answers from all five units |
+| `22 F150`, `19 02 0C`, `22 F303` and a direct gearbox read work through it | answers in the logs |
+| MOST server interface 4.4 | both apps attached |
+| Several MOST clients at once | three ran together |
+| Engine speed comes on MOST `05/00 CD0` by itself | 10 a second, 626 to 2120 rpm |
+| Number, unit and bar show in the HUD | photo |
+| The cluster accepts the HUD commands | 7349 sent, none refused |
+| The startup guards and the draw guard | "proven" in both logs |
+
+## Values
+
+Engine values are two bytes, unsigned, big endian, read through `F303`. The answers are proven and the values plausible,
+except where noted.
+
+| Value | Unit | Identifier | Formula | Seen |
+|---|---|---|---|---|
+| Boost, absolute | 12 | 4841 | raw * 0.15259 hPa | 862 to 2165 hPa |
+| Boost target | 12 | 42C8 | raw * 0.091554 hPa | 973 to 2311 hPa |
+| Air pressure | 12 | 4CF0 | raw * 0.030518 hPa | 1019 hPa |
+| Rail pressure | 12 | 4748 | raw * 0.0045777 MPa | 25.8 to 104.7 MPa |
+| Rail target | 12 | 4715 | raw * 0.0045777 MPa | 27.0 to 110.2 MPa |
+| Lambda | 12 | 4AF4 | raw * 0.001 | 1.177 to 32.767 (the top of the scale: very lean, or no value) |
+| Charge air | 12 | 4843 | raw * 0.01 - 100 °C | 20 to 39 °C |
+| Engine oil | 12 | 4517 | raw * 0.01 - 100 °C | 65 to 91 °C, **open**, see below |
+| Gearbox oil | 18 | DA12, direct | raw - 48 °C | 50 to 86 °C |
+
+42C8, 4715 and 4843 are not in the value file yet.
+
+**Open:**
+
+- iDrive's own oil temperature read 100 °C while the engine's sensor read 80 °C a few seconds later. Likely iDrive's value
+  follows the cluster's gauge. NBT Dash shows the engine's sensor first.
+- No log holds a reading of the DPF values (44BE, 44F8, 44BF, 44EF, 467E), torque (48A5) or the engine's copy of the
+  gearbox oil temperature (4F7B).
+
+### Answer times
+
+| Read | Samples | Shortest | Average | Longest |
+|---|---|---|---|---|
+| Engine through `F303`, all three steps | 38 | 199 ms | 238 ms | 269 ms |
+| Gearbox, direct | 5 | 46 ms | 59 ms | 75 ms |
+| Transfer case, direct | 2 | 71 ms | 77 ms | 83 ms |
+| Stability control, direct | 2 | 94 ms | 95 ms | 95 ms |
+
+At best about four engine values a second.
+
+The head unit sometimes answers NRC 21 (busy) or NRC 25 (no response from the unit). Both are normal: ask again later.
+
+### Fault codes
+
+`19 02 0C` to the engine unit gave 11 codes in 56 bytes, in 108 to 120 ms. The answer is `59 02 <mask>`, then four bytes a
+code: three of code and one of status. Scanning again did not add codes.
+
+## iDrive's own data (CDS)
+
+```text
+engine.temperature          {"temperature":{"engine":67,"oil":79}}
+sensors.temperatureExterior {"temperatureExterior":4.0}
+sensors.temperatureInterior {"temperatureInterior":19.3}
+sensors.battery             {"battery":75}
+sensors.fuel                {"fuel":{"range":62,"reserve":1,"tanklevel":5}}
+driving.gear                {"gear":6}
+driving.speedActual         {"speedActual":0}
+driving.keyPosition         {"keyPosition":{"running":1,"starting":0,"accessory":1}}
+```
+
+Slow values repeat on their own rhythm: inside temperature about every 5 s, outside temperature and fuel every 5 or
+10 s, battery about every 30 s.
+
+`driving.gear`: 1 is N, 2 is R, 3 is P, and 5 to 9 are the gears 1 to 5. That 10 to 12 are the gears 6 to 8 follows from
+those and was not seen.
+
+## MOST and the HUD
+
+- `05/00 CD0` is the engine speed: two bytes, big endian, a quarter rpm each (`0A 9E` = 679.5 rpm). 32 functions of this
+  block were heard; the others are open.
+- The cluster answers on `82/00`. Device ids are handed out at each start, so none may be stored.
+- HUD fields (`kF15` in `apps/nbt-hud/hud.hpp`): container 01, distance 10, unit 0D, street 0C, bar 13, arrows 04 and 05.
+  The drawing area is 207 by 152.
+
+**Handover to CarPlay.** In this drive the route's arrows only came 20 s after the HUD rpm was switched off by hand.
+Two causes, both proven:
+
+1. NBT HUD watched only one of the two places a phone app writes its navigation state.
+2. The phone app's cluster service (`nbt_cluster`) takes the bar's confirmations for iDrive's navigation, and waits 20 s
+   after the last.
+
+Both are changed in the code and not tried in the car yet: both places are watched, and the bar is sent without asking
+for a confirmation.
+
+## The shared reader lock
+
+A reader keeps the lock for about 10 s after its page closes (proven). Switching between diagnostic apps therefore
+fails at first, and works after 7 to 13 s. That is normal: retry, and do not report a fault.
