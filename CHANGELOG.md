@@ -3,6 +3,16 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.4.0 - 2026-12-28
+
+### NBT HUD
+
+- The page is a list page as BMW's own, with the controller's arrows: a checkbox switches the HUD rpm, a line below it
+  says what the service is doing
+- HUD settings is an entry on the page, no longer behind the OPTION button
+- Unticked is off: no MOST connection before the HUD rpm is first switched on, and no message is read while it is off
+- The page shows a change of the service's state at once
+
 ## 0.3.0 - 2026-12-28
 
 ### NBT HUD

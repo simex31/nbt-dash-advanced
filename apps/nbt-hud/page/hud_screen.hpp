@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a title, what the service
-// nbt_hud is doing (its status line's code), and the HUD rpm switch, which the toolbar button turns over. Behind the
-// OPTION button: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm and
-// About. The page also passes iDrive's driving.gear on to the service, from 5 s after iDrive created
-// it, shown or not.
+// nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a list page as BMW's own,
+// with a checkbox for the HUD rpm and a line with what the service nbt_hud is doing (its status line's code). Below
+// them: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm and
+// About. Once the HUD rpm is on, the page also passes iDrive's driving.gear on to the service, from 5 s after iDrive
+// created it, shown or not.
 //
 // Resource rules, as NBT Dash's page (apps/nbt-dash/page/dash.hpp): no heap, the status line opened, read (at most
 // 255 bytes) and closed in one go every 500 ms and only while the page is shown, a switch file written only on a
@@ -44,10 +44,10 @@ class HudScreen : public Screen {
 public:
     enum { read_every_ms = 500, stale_ms = 6000 };
 
-    HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), options_(run, this),
+    HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), dirty_(true), options_(run, this),
                   gearClock_(gearDue, this), gear_(-1), gearAsked_(false) { last_[0] = 0; }
 
-    // OPTION > HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
+    // HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
     // dispatcher (platform/idrive/option_pages.hpp)
     void attach(bmw::PluginApp& page) {
         options_.attach(page);
@@ -67,15 +67,18 @@ public:
     void detach() { gearClock_.close(); options_.close(); }
     const page_runtime::OptionPages& options() const { return options_; }
 
-    unsigned first() const { return hud_page::Plan::first; }
-    unsigned count() const { return hud_page::Plan::models; }
+    // no pictures: the page's rows are iDrive's own, filled by the job kMain
+    unsigned first() const { return 0; }
+    unsigned count() const { return 0; }
     unsigned readings() const { return 0; }
 
-    void enter() { read_ms_ = 0; on_ = access(NBTHUD_PAGE_DRAW, F_OK) == 0; }
+    void enter() { read_ms_ = 0; dirty_ = true; }
 
-    // the toolbar button: the HUD rpm on or off. The service reads the file every second
+    // the checkbox: the HUD rpm on or off. The service reads the file every second. iDrive's thread, under the page
+    // lock: the tick follows on the dispatcher
     void press() {
-        on_ = turn(NBTHUD_PAGE_DRAW, on_);
+        on_ = turn(NBTHUD_PAGE_DRAW, access(NBTHUD_PAGE_DRAW, F_OK) == 0);
+        options_.ask(kMain);
     }
 
     // every tick while shown: the status line, at most every 500 ms; one that stands still for 6 s is a service gone
@@ -99,29 +102,46 @@ public:
         if (code < 0 || code >= hud::kCodeCount || !text[0]) code = hud::kCodeNotRunning;
         // a stopped service writes its last line once; anything else that stands still is gone
         if (code != hud::kCodeStopped && now_ms - changed_ms_ > stale_ms) code = hud::kCodeNotRunning;
+        // the draw file too: the installer and the service's draw guard change it as well
+        const bool on = access(NBTHUD_PAGE_DRAW, F_OK) == 0;
+        if (code == code_ && on == on_ && !dirty_) return;
         code_ = code;
+        on_ = on;
+        dirty_ = false;
+        options_.ask(kMain);
     }
 
-    void select(const WrapperData&, unsigned* ids) {
-        ids[0] = hud_page::Plan::title_image;
-        ids[1] = hud_page::Plan::state_image + code_;
-        ids[2] = hud_page::Plan::switch_image + (on_ ? 1 : 0);
-    }
-    void blank(unsigned* ids) {
-        ids[0] = hud_page::Plan::title_image;
-        ids[1] = hud_page::Plan::state_image + hud::kCodeNotRunning;
-        ids[2] = hud_page::Plan::switch_image;
+    void select(const WrapperData&, unsigned*) {}
+    void blank(unsigned*) {}
+
+    // what each code of codes.hpp says: short, the split screen has room for about 23 characters
+    static const char* words(int code) {
+        static const char* const lines[] = {
+            "Service not running",
+            "Starting",
+            "Off",
+            "Shown in the HUD",
+            "Waiting: phone guides",
+            "Waiting: iDrive guides",
+            "Waiting: no rpm yet",
+            "Waiting: rpm stopped",
+            "Refused by the cluster",
+            "Waiting: no MOST link",
+            "Stopped",
+            "iDrive is restarting",
+            "No answer from the HUD"};
+        return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 
     int code() const { return code_; }
     bool on() const { return on_; }
 
 private:
-    enum Job { kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
+    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount };
 
-    // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The toolbar
-    // button comes here under the page lock, so only this file is flushed, not the whole file system
+    // a switch that is a file, there or not (nobody reads what is in it): turned over; what it is now. The page's
+    // checkbox comes here under the page lock, so only this file is flushed, not the whole file system
     static bool turn(const char* path, bool on) {
         if (on) return !(unlink(path) == 0 || access(path, F_OK) != 0);
         const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -138,12 +158,18 @@ private:
     bool on_;
     uint64_t read_ms_, changed_ms_;
     char last_[256];
+    bool dirty_;               // the rows must be written again; only the dispatcher uses it, as code_
     page_runtime::OptionPages options_;
     page_runtime::Wakeup gearClock_;
     int gear_;                 // the last driving.gear; only iDrive's delivery uses it
     bool gearAsked_;
 
-    static void gearDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kSubscribe); }
+    // only once the HUD rpm is on: until then nothing is asked of iDrive, and the draw file is looked at every 5 s
+    static void gearDue(void* owner, unsigned) {
+        HudScreen& s = *static_cast<HudScreen*>(owner);
+        if (access(NBTHUD_PAGE_DRAW, F_OK) == 0) s.options_.ask(kSubscribe);
+        else s.gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
+    }
 
     // on the page's dispatcher, once. iDrive then tells every change (interval 0, as nbt-aacp on this car); the handler
     // stays, as the platform's own (page.cpp close)
@@ -176,10 +202,18 @@ private:
 
     static void run(void* owner, unsigned job) {
         bmw::PluginApp& page = *static_cast<HudScreen*>(owner)->options_.page();
-        if (job == unsigned(kAbout)) about(page);
+        if (job == unsigned(kMain)) static_cast<HudScreen*>(owner)->rows(page);
+        else if (job == unsigned(kAbout)) about(page);
         else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
         else if (job >= unsigned(kBarRpm)) barRpm(page, job);
         else config(page, job);
+    }
+
+    // the page's own rows; what iDrive did not take is written again at the next look at the status line
+    void rows(bmw::PluginApp& page) {
+        const bool tick = page.updateModel(hud_page::MainIds::on_tick, access(NBTHUD_PAGE_DRAW, F_OK) == 0);
+        const bool line = page.updateModel(hud_page::MainIds::state_line, words(code_));
+        if (!tick || !line) dirty_ = true;
     }
 
     // HUD settings > Config. The service reads the files twice a second: no restart needed

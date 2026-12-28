@@ -3,7 +3,7 @@
 //
 //   nbt_hud --service        as the installed app starts it: the plugin (libNbtHud.so) starts it once per boot, after
 //                            its startup guard let the plugin load. It waits 20 s for iDrive to settle, reads more
-//                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's button),
+//                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's checkbox),
 //                            and runs until iDrive goes away, the app is switched off or a stop below
 //   nbt_hud [--draw] [--guidance-active] [--get-rpm] [--max-rpm N] [--minutes N]
 //                            a run by hand over SSH, for a test: ends after --minutes (30)
@@ -13,8 +13,10 @@
 // from an earlier start without the proof switches the HUD rpm off (the draw file goes), so a drawing that took the head
 // unit down cannot come back at every start. A run by hand has no guard: it is not started again by itself.
 //
-// Without --draw (or the draw file) it only listens: it logs which messages of the car's Vehicle block arrive, how
-// often, and the rpm, and sends nothing. Either way it ends at once on /fs/ram3/nbthud-stop, disable_nbthud.txt on a
+// Without the draw file the service is off: it opens no MOST link before the HUD rpm is first switched on, and once it is
+// off again it drops every message unread (a link cannot be closed safely while the process runs). A run by hand
+// without --draw only listens: it logs which messages of the car's Vehicle block arrive, how often, and the rpm, and
+// sends nothing. Either way it ends at once on /fs/ram3/nbthud-stop, disable_nbthud.txt on a
 // USB stick, the app's "disabled" file or a missing "armed" (the installer's switch off and uninstall), or SIGTERM.
 // Only one runs at a time (an fcntl lock). Exit codes: 0 done, 2 bad options, 3 setup failed, 4 already running.
 //
@@ -52,6 +54,7 @@ const char* const kLogFile = RAM3_NBTHUD_LOG;
 const char* const kStatusFile = RAM3_NBTHUD_STATUS;
 const char* const kDisabled = NBTHUD_HOME "/disabled";
 const char* const kArmed = NBTHUD_HOME "/armed";
+const long long kSettleMs = 3000;          // after a switch on: as long as a burst of somebody else's drawings takes to show
 const long long kServiceDelayMs = 20000;   // iDrive's start goes first (a plugin's create() that took 20 s stalled it)
 const char* const kMinorFile = "/fs/ram3/nbtdash-most-minor";      // the MOST server version NBT Dash found to work
 // the phone's guidance: nbt-aacp (nbt_cluster reads the same file) and BimmerConnect Lite
@@ -86,9 +89,11 @@ pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 hud::In g_ring[kRing];
 unsigned g_head = 0, g_count = 0, g_dropped = 0;
 most::LinkState g_link = most::kDetached;
+bool g_listen = false;             // off: messages are dropped in the callback
 
 void keep(const most::View& m) {
     pthread_mutex_lock(&g_mx);
+    if (!g_listen) { pthread_mutex_unlock(&g_mx); return; }
     if (g_count == kRing) { ++g_dropped; pthread_mutex_unlock(&g_mx); return; }   // the loop is behind: drop, never grow
     hud::In& e = g_ring[(g_head + g_count) % kRing];
     e.src = m.src; e.dst = m.dst; e.fblock = m.fblock; e.inst = m.inst; e.fkt = m.fkt; e.op = m.op;
@@ -220,6 +225,42 @@ bool readLine(const char* path, std::string& out) {
     return true;
 }
 
+// The MOST link, once: at the start of a run by hand, and in the service when the HUD rpm is first switched on
+bool openMost(FileLog& log) {
+    char line[160];
+    if (!getenv("NBT_MOST_MINOR")) {
+        char minor[2] = {'4', 0};
+        if (FILE* f = fopen(kMinorFile, "r")) {
+            const int c = fgetc(f);
+            if (c >= '0' && c <= '4') minor[0] = char(c);
+            fclose(f);
+        }
+        setenv("NBT_MOST_MINOR", minor, 1);
+        snprintf(line, sizeof line, "MOST server 4.%s", minor);
+        log.line(line);
+    }
+    // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
+    // else draws). No Set, no notification request, nothing else is registered
+    if (!g_most.addLinkListener(&onLink, NULL) ||
+        !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
+        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
+        log.line("MOST routes could not be added");
+        return false;
+    }
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, &sender, NULL) != 0) { log.line("no sender thread"); return false; }
+    pthread_detach(thread);
+    if (!g_most.start("NBTHUD")) { log.line("the MOST server could not be opened"); return false; }
+    return true;
+}
+// messages are taken in from now on, or dropped
+void takeIn(bool on) {
+    pthread_mutex_lock(&g_mx);
+    g_listen = on;
+    if (!on) g_count = 0;
+    pthread_mutex_unlock(&g_mx);
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -297,29 +338,6 @@ int main(int argc, char** argv) {
             writeStatus(starting);
         }
     }
-    if (!getenv("NBT_MOST_MINOR")) {
-        char minor[2] = {'4', 0};
-        if (FILE* f = fopen(kMinorFile, "r")) {
-            const int c = fgetc(f);
-            if (c >= '0' && c <= '4') minor[0] = char(c);
-            fclose(f);
-        }
-        setenv("NBT_MOST_MINOR", minor, 1);
-        snprintf(line, sizeof line, "MOST server 4.%s", minor);
-        log.line(line);
-    }
-    // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
-    // else draws). No Set, no notification request, nothing else is registered
-    if (!g_most.addLinkListener(&onLink, NULL) ||
-        !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
-        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
-        log.line("MOST routes could not be added (exit 3)");
-        return 3;
-    }
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, &sender, NULL) != 0) { log.line("no sender thread (exit 3)"); return 3; }
-    pthread_detach(thread);
-    if (!g_most.start("NBTHUD")) { log.line("the MOST server could not be opened (exit 3)"); return 3; }
     QueueSink out;
     hud::App app(o, out, log);
     if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); }
@@ -329,8 +347,21 @@ int main(int argc, char** argv) {
     hud::World w;
     const char* stopWhy = 0;
     static hud::In batch[kRing];
+    bool opened = false, listening = false;
+    long long settled = 0;             // when a switch on has listened long enough to draw
+    int shownCode = -1;
     for (;;) {
         const long long now = nowMs();
+        if (service && (lastFiles < 0 || now - lastFiles >= 500)) app.setDraw(exists(NBTHUD_DRAW));
+        if (!listening && !stopWhy && (!service || app.drawing())) {
+            if (!opened && !openMost(log)) {
+                writeStatus("code=10 state=stopped");
+                _exit(3);
+            }
+            opened = listening = true;
+            takeIn(true);
+            settled = service ? now + kSettleMs : now;
+        }
         unsigned dropped = 0, qFull = 0, failed = 0;
         long long sending = 0;
         most::LinkState link;
@@ -344,10 +375,11 @@ int main(int argc, char** argv) {
             log.line(line);
             shownLink = link;
         }
-        w.linkUp = link == most::kUp;
+        w.linkUp = listening && link == most::kUp;
+        w.listening = listening;
+        w.settling = now < settled;
         if (lastFiles < 0 || now - lastFiles >= 500) {
             lastFiles = now;
-            if (service) app.setDraw(exists(NBTHUD_DRAW));
             app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
             const char design = firstChar(NBTHUD_GEAR);
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
@@ -367,22 +399,29 @@ int main(int argc, char** argv) {
             }
         }
         // as often as nbt_cluster looks, so no gear is drawn over a route's first arrow
-        if (lastGear < 0 || now - lastGear >= 100) { lastGear = now; w.gear = gearNumber(); w.navActive = phoneGuides(); }
+        if (listening && (lastGear < 0 || now - lastGear >= 100)) { lastGear = now; w.gear = gearNumber(); w.navActive = phoneGuides(); }
         w.stop = stopWhy != 0;
         app.step(w, now);
+        // switched off: once the fields are hidden and those commands are out, nothing is taken in any more
+        if (service && listening && !app.drawing() && !stopWhy && !out.waiting()) {
+            listening = false;
+            takeIn(false);
+            log.line("off: no messages are taken in");
+        }
         if (service && guard.tick(app.state() == hud::App::kDrawing, now))
             log.line("draw guard: 2 minutes of drawing, proven for this install");
         if (service && gearGuard.tick(app.gearDrawn(), now))
             log.line("draw guard: 2 minutes of the drawn gear, proven for this install");
         if (service && dialGuard.tick(app.dialDrawn(), now))
             log.line("draw guard: 2 minutes of the rpm dial, proven for this install");
-        if (lastStatus < 0 || now - lastStatus >= 2000) {
+        if (lastStatus < 0 || now - lastStatus >= 2000 || app.code() != shownCode) {   // the page shows a change at once
             lastStatus = now;
+            shownCode = app.code();
             char extra[96];
             snprintf(extra, sizeof extra, " up_s=%lld dropped=%u send_failed=%u", (now - start) / 1000, dropped, failed);
             writeStatus(app.status(now) + extra);
         }
-        if (now - lastHealth >= 60000) {
+        if (listening && now - lastHealth >= 60000) {
             lastHealth = now;
             const most::ClientStats s = g_most.stats();
             snprintf(line, sizeof line, "MOST %u messages, %u routed, %u bad; ring dropped %u; sends failed %u", s.msgs,
@@ -404,6 +443,6 @@ int main(int argc, char** argv) {
                 _exit(0);
             }
         }
-        usleep(20000);
+        usleep(listening ? 20000 : 200000);
     }
 }

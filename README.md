@@ -18,8 +18,8 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.3.0](../../releases/tag/v0.3.0). Version 0.2.0 has run in one car, a
-> 2014 X5 30d (F15); what 0.3.0 adds has only run in the emulator. Other cars and engines have not been tested. Use it at your own risk.
+> **Status: pre-release.** The current release is [0.4.0](../../releases/tag/v0.4.0). Version 0.2.0 has run in one car, a
+> 2014 X5 30d (F15); what later versions add was checked in the emulator. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
 
@@ -55,9 +55,9 @@ values and fault codes are made up.
 
 *In the car, engine idling.*
 
-| Listening only, as after a fresh install | Showing the engine speed * |
+| Off, as after a fresh install | Showing the engine speed * |
 |---|---|
-| ![NBT HUD page: listening only, HUD rpm off](docs/images/emu-hud-listening.png) | ![NBT HUD page: showing the engine speed in the HUD](docs/images/emu-hud-drawing.png) |
+| ![NBT HUD page: off](docs/images/emu-hud-off.png) | ![NBT HUD page: showing the engine speed in the HUD](docs/images/emu-hud-drawing.png) |
 
 \* Status set by hand, as no cluster answers in the emulator.
 
@@ -109,8 +109,8 @@ folder. The password is only kept if you tick "Remember on this computer" (`~/.n
 The controller's **OPTION** button opens the settings: which values are shown, the version and licences, and a
 Developer page with the reader's log and a head unit reboot.
 
-**NBT HUD** has one toolbar button, which switches the HUD rpm on and off. OPTION has the gear display and the bar's
-range. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
+**NBT HUD** has a checkbox that switches the HUD rpm on and off, and a line with its state. HUD settings, below
+them, has the gear display and the bar's range. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
 
 **Fault codes on the laptop:** `python installer/nbtdash.py faults` prints the last scan with descriptions. It reads the
 head unit's RAM, so nothing is sent to a control unit.
@@ -122,7 +122,7 @@ head unit's RAM, so nothing is sent to a control unit.
 - **Read only.** NBT Dash can only send `22` (read identifier), `19 02` (read fault codes), `01` (standard OBD-II
   values) and the two `2C F303` requests that define a dynamic read. Everything else, clearing fault codes included, is
   refused in one place (`core/tunnel.hpp`) and tested.
-- **NBT HUD sends nothing while the HUD rpm is off.** Switched on, it writes only the HUD's navigation fields and steps
+- **NBT HUD sends nothing and reads nothing from the car while the HUD rpm is off.** Switched on, it writes only the HUD's navigation fields and steps
   aside when the phone or iDrive guides.
 - **Startup guard.** If a first start does not last 2 minutes, or iDrive restarts within the same boot, the app is
   switched off at the next load. This stops a restart loop.

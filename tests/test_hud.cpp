@@ -158,6 +158,19 @@ void drawSwitch() {
     a.setDraw(true);
     idle(a, t, 5200, 812, nav, &out);
     CHECK(a.code() == hud::kCodePhone);
+    // just switched on, the service listens first: nothing is sent, the page says "Starting"
+    Lines log2; Sent out2;
+    hud::App b(hud::Options(), out2, log2);
+    long long u = 0;
+    hud::World off; off.listening = false;             // as the service while off: no link, no messages, no summaries
+    for (; u < 60000; u += 200) b.step(off, u);
+    CHECK(out2.v.empty() && b.code() == hud::kCodeListening && !log2.has("05/00 in"));
+    hud::World first = up(); first.settling = true;
+    b.setDraw(true);
+    idle(b, u, u + 2900, 812, first, &out2);
+    CHECK(out2.v.empty() && b.code() == hud::kCodeStarting);
+    idle(b, u, u + 1000, 812, up(), &out2);
+    CHECK(b.state() == hud::App::kDrawing && !out2.v.empty());
 }
 
 void listenOnly() {
@@ -170,7 +183,7 @@ void listenOnly() {
     CHECK(log.has("05/00 CD0 first heard: from 3002 to 200C, 2 bytes: 0C B0 (EngineSpeed2)"));
     CHECK(log.has("EngineSpeed2 100 (10.0/s) rpm 812..812"));   // counted once, not once per receiver
     CHECK(log.has("CA1 10.0/s"));
-    CHECK(a.status(t).find("state=listening") != std::string::npos);
+    CHECK(a.status(t).find("state=off") != std::string::npos);
 }
 
 void noEngineSpeed() {
@@ -342,7 +355,7 @@ void routeStart() {
     }
 }
 
-// the bar without confirmation (a Start), and the checkbox in OPTION > HUD settings > Config that brings the confirmation back
+// the bar without confirmation (a Start), and the checkbox in HUD settings > Config that brings the confirmation back
 void barForms() {
     Lines log; Sent out;
     hud::App a(drawing(), out, log);

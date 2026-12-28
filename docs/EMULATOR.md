@@ -54,7 +54,7 @@ python tools/emulator.py rpm 2500
 python tools/emulator.py rpm off
 ```
 
-No cluster answers here, so with the HUD rpm on the page says "no answer from the HUD". `start --hud-code N` shows
+No cluster answers here, so with the HUD rpm on the page says "No answer from the HUD". `start --hud-code N` shows
 another state of the page (`apps/nbt-hud/codes.hpp`) with a made-up status.
 
 ## C++ tests on QNX

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Wrapper page
 
-The iDrive page framework both apps are built on: one page, up to 60 images, up to three toolbar buttons, a startup
+The iDrive page framework both apps are built on: one page, up to 60 images (or none, with iDrive's own rows as NBT HUD), up to three toolbar buttons, a startup
 guard and subscriptions to iDrive's car data (CDS). `apps/nbt-hud/page/` is the smaller example.
 
 ## An app's page

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Draws what the head unit page shows, from the page code's own choice of pictures: tests/test_page_model (NBT Dash) or
-# tests/test_hud_page_host (NBT HUD) writes the picture number of each model per scene, the app's panel/layout.py the description (positions) and the pictures. Full screen
+# Draws what the head unit page shows, from the page code's own choice of pictures: tests/test_page_model (NBT Dash)
+# writes the picture number of each model per scene, the app's panel/layout.py the description (positions) and the pictures. Full screen
 # and split screen, on a dark background like iDrive's.
 #
 # usage: python tools/page_preview.py LAYOUT_DIR SCENES_DIR OUT_DIR

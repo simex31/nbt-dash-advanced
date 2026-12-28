@@ -7,9 +7,9 @@ original NBT, a 6WA cluster and the colour HUD.
 
 *In a 2014 X5 30d, engine idling.*
 
-| Listening only, as after a fresh install | Showing the engine speed |
+| Off, as after a fresh install | Showing the engine speed |
 |---|---|
-| ![NBT HUD page: listening only, HUD rpm off](../../docs/images/emu-hud-listening.png) | ![NBT HUD page: showing the engine speed in the HUD](../../docs/images/emu-hud-drawing.png) |
+| ![NBT HUD page: off](../../docs/images/emu-hud-off.png) | ![NBT HUD page: showing the engine speed in the HUD](../../docs/images/emu-hud-drawing.png) |
 
 *Its page in the original iDrive, in an [emulator](../../docs/EMULATOR.md). The status on the right was set by hand.*
 
@@ -21,20 +21,21 @@ In a terminal, add `--app nbt-hud`:
 ```
 python installer/nbtdash.py install --app nbt-hud
 python installer/nbtdash.py reboot --app nbt-hud      # or hold the volume button for about 30 s
-python installer/nbtdash.py logs --app nbt-hud        # did EngineSpeed2 come?
-python installer/nbtdash.py hud-on --app nbt-hud      # only then; parked, no route running
+python installer/nbtdash.py hud-on --app nbt-hud      # parked, engine running, no route
+python installer/nbtdash.py logs --app nbt-hud        # does EngineSpeed2 come?
 python installer/nbtdash.py hud-off --app nbt-hud
 python installer/nbtdash.py save-logs --app nbt-hud
 python installer/nbtdash.py disable --app nbt-hud     # the service stops at once, the page after a restart
 python installer/nbtdash.py uninstall --app nbt-hud   # two steps, with an iDrive restart between
 ```
 
-A fresh install **only listens**. The page's toolbar button or `hud-on` switches the HUD rpm on; an update keeps the
-switch as it was.
+After a fresh install the HUD rpm is **off**: the service sends nothing and takes in no messages. The page's checkbox or
+`hud-on` switches it on; an update keeps the switch as it was. If the page then stays at "Waiting: no rpm yet", the car
+does not send the engine speed by itself, and nothing is drawn.
 
 ## Options
 
-The controller's OPTION button on the page opens **HUD settings**. A change counts at once and survives an update.
+**HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
 - **Config**: the gear display (No gear, the default, or Gear A, B or C) and **Bar with confirmation**, only for a HUD
   whose bar does not move.
@@ -64,7 +65,7 @@ D, S and M cannot be told apart.
 | Part | What it does |
 |---|---|
 | `libNbtHud.so`, the page | an iDrive plugin under Vehicle information; shows the service's state and switches the HUD rpm |
-| `nbt_hud`, the service | started by the plugin once per boot; listens on MOST and, while switched on, writes into the HUD |
+| `nbt_hud`, the service | started by the plugin once per boot; while switched on, listens on MOST and writes into the HUD |
 
 The service is a process of its own, so a fault in it cannot stop iDrive. It ends at once when the app is switched off or
 uninstalled, when a USB stick with `disable_nbthud.txt` is plugged in, or when iDrive goes away.
@@ -76,6 +77,10 @@ second.
 (0x13). The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
 in case a Check Control message hid them.
 
+**Off.** The service opens its MOST connection when the HUD rpm is first switched on. Switched off again, it hides its
+fields and drops every message unread; the connection itself goes with the next restart. After each switch on it listens
+for 3 s before it draws, to see whether somebody else does.
+
 **Stepping aside.** The service sends nothing while
 
 - the phone guides, and for 5 s after it
@@ -85,8 +90,8 @@ in case a Check Control message hid them.
 
 When a route starts, its fields are hidden after 3 s, and only if nobody else drew into them.
 
-**The page's status.** "Showing" means the cluster confirms the commands. After 5 s without a confirmation the page says
-"no answer from the HUD: it may show nothing", and the service keeps drawing.
+**The page's status.** "Shown in the HUD" means the cluster confirms the commands. After 5 s without a confirmation the page says
+"No answer from the HUD", and the service keeps drawing.
 
 **Draw guard.** The startup guard only proves the app's start, so drawing proves itself too: `draw-attempt` is written
 before the first command, and `draw-proven` after 2 minutes of drawing. If the head unit or the car goes off before
@@ -101,12 +106,12 @@ next start.
 
 ```
    41.230 nbt_hud start pid=123456, the installed service
-   61.402 MOST link: up
-   61.533 05/00 CD0 first heard: from 3002 to 200C, 2 bytes: 0C B0 (EngineSpeed2)
-   71.240 05/00 in 10 s: EngineSpeed2 100 (10.0/s) rpm 790..2310 last 812; CA1 10.0/s; ...
    90.003 HUD rpm switched on
-   90.010 HUD: drawing
-   90.120 the cluster answers our commands
+   90.102 MOST link: up
+   90.233 05/00 CD0 first heard: from 3002 to 200C, 2 bytes: 0C B0 (EngineSpeed2)
+   93.010 HUD: drawing
+   93.120 the cluster answers our commands
+  100.240 05/00 in 10 s: EngineSpeed2 100 (10.0/s) rpm 790..2310 last 812; CA1 10.0/s; ...
 ```
 
 - `no EngineSpeed2`: the car does not send it by itself. Try `--get-rpm`.

@@ -2,7 +2,7 @@
 // nbt-hud's draw guard: drawing into the HUD proves itself once per install, as the plugin's start does.
 //
 // The plugin's startup guard (platform/idrive/startup_guard.hpp) proves the page's start, in the first 2 minutes after
-// an install. The HUD rpm is switched on later (the page's toolbar button, or the installer's hud-on) and stays on across
+// an install. The HUD rpm is switched on later (the page's checkbox, or the installer's hud-on) and stays on across
 // restarts, so a drawing that took the head unit down would come back at every start without that guard noticing:
 // the plugin is proven by then. So drawing has a guard of its own, built like nbt-aacp's slots (src/idrive/aa_loader.c):
 //   - before the first command into the HUD in a run, "draw-attempt" is written to flash (and flushed), unless the

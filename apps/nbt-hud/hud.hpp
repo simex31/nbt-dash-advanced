@@ -71,7 +71,9 @@ struct World {
     bool hmiDown;         // iDrive is restarting (BimmerConnect Lite's marker)
     int gear;             // iDrive's driving.gear (gear.hpp), 0 not known
     bool stop;            // the stop file, a USB disable file, a signal or the time limit
-    World() : linkUp(false), navActive(false), hmiDown(false), gear(0), stop(false) {}
+    bool listening;       // messages are taken in; the installed service takes none while the HUD rpm is off
+    bool settling;        // just switched on: listening first, whether somebody else draws, before anything is sent
+    World() : linkUp(false), navActive(false), hmiDown(false), gear(0), stop(false), listening(true), settling(false) {}
 };
 
 const uint8_t kVehicle = 0x05, kTerminal = 0x82, kNavStd = 0x52;
@@ -96,8 +98,8 @@ struct Options {
     bool guidanceActive;  // also tell the cluster "route guidance active" while drawing, as BimmerConnect Lite's
                           // guidance-active option does for a 6WA that shows nothing without it
     bool getRpm;          // ask for EngineSpeed2 (a read-only Get) when 30 s pass without hearing it
-    bool barAck;          // the bar with a confirmation, as before (OPTION > HUD settings > Config): nbt_cluster hears these and waits 20 s
-    char gear;            // OPTION > HUD settings > Config: 0 none, 'A' as the large text, 'B' drawn large, 'C' in the rpm dial
+    bool barAck;          // the bar with a confirmation, as before (HUD settings > Config): nbt_cluster hears these and waits 20 s
+    char gear;            // HUD settings > Config: 0 none, 'A' as the large text, 'B' drawn large, 'C' in the rpm dial
     int maxRpm;           // a full bar
     int minutes;          // the program ends by itself after this (1..240)
     Options() : draw(false), guidanceActive(false), getRpm(false), barAck(false), gear(0), maxRpm(kBarRpmDefault), minutes(30) {}
@@ -179,6 +181,12 @@ public:
         rpm_ = rpm; rpmMs_ = now; ++rpmCount_; ++winRpm_; rpmSrc_ = m.src;
         if (winMin_ < 0 || rpm < winMin_) winMin_ = rpm;
         if (rpm > winMax_) winMax_ = rpm;
+    }
+
+    // nothing is taken in for now: the next summary starts anew
+    void pause() {
+        for (int i = 0; i < n_; ++i) kinds_[i].window = 0;
+        winStart_ = -1; winRpm_ = 0; winMin_ = winMax_ = -1;
     }
 
     // every 10 s one line: EngineSpeed2's rate and range, then the busiest other functions
@@ -296,7 +304,7 @@ public:
             if (barErrorSaid_) return;
             barErrorSaid_ = true;
             char line[140];
-            snprintf(line, sizeof line, "cluster error %X for our %03X without confirmation: %02X %02X %02X %02X (try OPTION > "
+            snprintf(line, sizeof line, "cluster error %X for our %03X without confirmation: %02X %02X %02X %02X (try "
                      "HUD settings > Config)", m.op, m.fkt, byteAt(m, 0), byteAt(m, 1), byteAt(m, 2), byteAt(m, 3));
             log.line(line);
             return;
@@ -517,11 +525,11 @@ public:
           lastRefresh_(-1), shownRpm_(), shownBar_(-1), guidanceOn_(false), gets_(0), lastGet_(-1),
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
           drawn_(0), gearSeen_(0), gear_(0), shownAt_(-1), answer_(kAwaited),
-          why_(o.draw ? "start" : "listen only"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
+          why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0) {
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
-                 o.draw ? "draw the rpm in the HUD" : "listen only (nothing is sent)",
+                 o.draw ? "draw the rpm in the HUD" : "HUD rpm off (nothing is sent)",
                  o.guidanceActive ? ", route guidance active while drawing" : "",
                  o.getRpm ? ", may ask for EngineSpeed2" : "", o.maxRpm, o.minutes);
         log_.line(line);
@@ -541,14 +549,14 @@ public:
     }
     bool drawing() const { return o_.draw; }
 
-    // the checkbox in OPTION > HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
+    // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
         if (on == o_.barAck) return;
         o_.barAck = on; shownBar_ = -1;
-        log_.line(on ? "bar: with confirmation (OPTION > HUD settings > Config)" : "bar: without confirmation");
+        log_.line(on ? "bar: with confirmation (HUD settings > Config)" : "bar: without confirmation");
     }
 
-    // OPTION > HUD settings > Config: the gear's design; > Bar max rpm: a full bar's rpm
+    // HUD settings > Config: the gear's design; > Bar max rpm: a full bar's rpm
     void setGear(char design) {
         if (design == o_.gear) return;
         o_.gear = design; shownRpm_.clear();
@@ -571,7 +579,7 @@ public:
     bool dialDrawn() const { return state_ == kDrawing && drawn_ >= kDialKey; }
 
     void step(const World& w, long long now) {
-        feed_.summary(now, log_);
+        if (w.listening) feed_.summary(now, log_); else feed_.pause();
         if (state_ == kStopped) return;
         if (w.linkUp && linkSince_ < 0) linkSince_ = now;
         if (!w.linkUp) linkSince_ = -1;
@@ -585,7 +593,7 @@ public:
         if (!o_.draw || refused_) {
             if (shown_ && w.linkUp && !w.hmiDown) leave(now);
             shown_ = false; quietSince_ = -1;
-            enter(kListening, refused_ ? "the draw guard's mark could not be written" : "listen only", now);
+            enter(kListening, refused_ ? "the draw guard's mark could not be written" : "switched off", now);
             return;
         }
         if (w.navActive) navMs_ = now;
@@ -594,6 +602,7 @@ public:
         bool phone = false, others = false;
         if (!w.linkUp) why = "no MOST link";
         else if (w.hmiDown) why = "iDrive is restarting";
+        else if (w.settling) why = "just switched on";
         else if (term_.refused()) why = "the cluster refuses our commands";
         else if (navMs_ >= 0) { why = "the phone guides"; phone = true; }
         else if (term_.othersDraw(now)) { why = "someone else draws"; others = true; }
@@ -634,7 +643,7 @@ public:
 
     // one line for /fs/ram3/nbthud-status
     std::string status(long long now) const {
-        static const char* const names[] = {"listening", "drawing", "aside", "stopped"};
+        static const char* const names[] = {"off", "drawing", "aside", "stopped"};
         char b[256];
         const long long age = feed_.rpmMs() < 0 ? -1 : now - feed_.rpmMs();
         snprintf(b, sizeof b, "code=%d state=%s why=%s rpm=%d rpm_age_ms=%lld rpm_msgs=%u kinds=%d kombi=%04X sent=%u acks=%u "

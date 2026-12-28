@@ -12,7 +12,7 @@ Each app is installed, switched and uninstalled on its own, in its own folder: o
 (in a release: "NBT Dash/logs" in your home folder), with its status line and the names in its folder. Both only read.
 The logs are in RAM, so a restart of the head unit empties them.
 "hud-on" and "hud-off" (NBT HUD only) switch the engine speed in the head-up display on or off, as the page's
-toolbar button does; a fresh install of NBT HUD only listens until then.
+checkbox does; a fresh install of NBT HUD is off until then.
 "reboot" restarts the head unit as valinet's nbt-aacp installer does: the app's nbt_reset over SSH, which asks the head
 unit's own diagnostic server for a reset (UDS 11 01, hardReset); without a password, or while no nbt_reset is
 installed, the same request from this PC through the car's gateway (gateway_reset.py).
@@ -114,8 +114,8 @@ NBT_DASH = App("nbt-dash", "NBT Dash", "NbtDash", "nbtdash", "disable_nbtdash.tx
 NBT_HUD = App("nbt-hud", "NBT HUD", "NbtHud", "nbthud", "disable_nbthud.txt",
               (("Page log", "-page.log"), ("Service log", ".log"), ("Service output", ".out"), ("Status", "-status")),
               "Vehicle information > NBT HUD", own_files=("draw", "options", "bar-ack", "gear", "bar-rpm", "bar-4000"),
-              extra=["The HUD rpm starts switched off: the service only listens and logs. Switch it on with the toolbar "
-                     "button on the NBT HUD page, or 'hud-on' here, once its log shows the engine speed.",
+              extra=["The HUD rpm starts switched off. Switch it on with the checkbox on the NBT HUD page, or "
+                     "'hud-on' here.",
                      "The first time it draws, keep the engine running for 2 minutes: a drawing that ends sooner (the "
                      "head unit going down, or the car switched off) switches the HUD rpm off again at the next start."],
               proofs=("draw-attempt", "draw-proven", "gear-attempt", "gear-proven", "dial-attempt", "dial-proven"))
@@ -877,7 +877,7 @@ def faults(car=None, saved_to=None, record_file=None):
 
 
 def hud_switch(car, on, assume):
-    """NBT HUD's draw file, which its page's toolbar button also writes: the service reads it every second"""
+    """NBT HUD's draw file, which its page's checkbox also writes: the service reads it every second"""
     if not car.test("-d", car.l.home):
         raise Stop(f"{car.l.title} is not installed.")
     if on and not confirm("Switch the engine speed in the head-up display on: NBT HUD then writes into the HUD's "

@@ -54,12 +54,15 @@ class OptionPages:
         self.add(options, "button", id=button, action=action, model=model, text=words)
         self.add(self.actions, "hmiAction", id=action, target=target)
 
-    def state(self, state, parent, title_model, title, event=None):
-        """a text page; event: a focusEvent, so the plugin hears when it comes into view"""
+    def state(self, state, parent, title_model, title, event=None, wide=False):
+        """a text page; event: a focusEvent, so the plugin hears when it comes into view; wide: the whole width, not
+        beside the menu it was opened from (property 24, as NBT Dash's fault detail)"""
         self.text_model(title_model, title)
         node = self.add(self.states, "hmiState", id=state, parentId=parent, textModel=title_model, text=title)
         if event is not None:
             self.add(self.events, "focusEvent", id=event, target=state)
+        if wide:
+            ET.SubElement(ET.SubElement(node, "properties"), "property", id="24", value="3")
         return self.add_components(node)
 
     def add_components(self, node):
@@ -88,12 +91,12 @@ class OptionPages:
         self.add(self.actions, "raAction", id=action)
         self.add(components, "checkbox", id=box, action=action, model=tick, textModel=model, text=words)
 
-    def line(self, components, label, model, words=""):
-        """a grey line the plugin fills (or fixed words, when it leaves it alone)"""
+    def line(self, components, label, model, words="", grey=True):
+        """a line the plugin fills (or fixed words, when it leaves it alone); the controller passes over it"""
         self.data_model(model)
         node = self.add(components, "label", id=label, model=model, text=words)
         props = ET.SubElement(node, "properties")
-        for key in (1, 2):
+        for key in (1, 2) if grey else (2,):
             ET.SubElement(props, "property", id=str(key), value="false")
 
     def rich_list(self, components, box, model):
