@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """NBT Dash Installer: a window app around the same steps as the terminal installer (nbtdash.py), for either app of
-this repository: pick NBT Dash or NBT HUD at the top, and every button acts on that one only.
+this repository: a tab each for NBT Dash and NBT HUD, and every button acts on the app of the open tab only.
 
 A release's NBT-Dash-Installer .exe is this program with Python, paramiko and both builds inside
 (installer/build_release.py); it keeps backups and logs in the folder "NBT Dash" in your home folder.
@@ -196,15 +196,79 @@ def self_check(report):
     return 0 if ok else 1
 
 
+# the window's colours
+PAGE, CARD, LINE = "#f3f5f9", "#ffffff", "#e2e8f0"
+INK, MUTED, FAINT = "#0f172a", "#64748b", "#94a3b8"
+BAND, BAND_HOVER, BAND_INK = "#0f172a", "#1e293b", "#cbd5e1"
+ACCENT, ACCENT_HOVER, ACCENT_DOWN = "#2563eb", "#1d4ed8", "#1e40af"
+DANGER, DANGER_SOFT = "#b91c1c", "#fef2f2"
+GOOD = ("#dcfce7", "#166534")      # the state's pill: background, text
+WARN = ("#fef3c7", "#92400e")
+PLAIN = ("#e2e8f0", "#334155")
+STATE_COLOURS = {**{STATE_TEXT[k]: GOOD for k in ("active", "hud-on")}, "Head unit ready": GOOD,
+                 **{STATE_TEXT[k]: WARN for k in ("disabled", "incomplete", "uninstalling", "pending", "kept",
+                                                  "rebooting")}}
+ABOUT = {nbtdash.NBT_DASH.key: "Dashboard and fault codes.",
+         nbtdash.NBT_HUD.key: "Engine speed in the head-up display."}
+
+
+def make_style(root):
+    """the look only: fonts and ttk styles. Returns the fonts the plain Tk widgets use too"""
+    from tkinter import font, ttk
+    if sys.platform == "win32":
+        family, mono = "Segoe UI", "Consolas"
+    else:
+        family = font.nametofont("TkDefaultFont").actual("family")
+        mono = font.nametofont("TkFixedFont").actual("family")
+    fonts = {"text": (family, 10), "small": (family, 9), "head": (family, 9, "bold"), "bold": (family, 10, "bold"),
+             "title": (family, 17, "bold"), "mono": (mono, 10), "mono-bold": (mono, 10, "bold")}
+    root.configure(background=PAGE)
+    st = ttk.Style(root)
+    st.theme_use("clam")          # the one built-in theme that takes colours, the same on every system
+    st.configure(".", background=CARD, foreground=INK, font=fonts["text"], focuscolor=ACCENT)
+
+    def flat(name, bg, fg, border, hover, down, **more):
+        st.configure(name, background=bg, foreground=fg, bordercolor=border, lightcolor=bg, darkcolor=bg,
+                     relief="solid", borderwidth=1, padding=(11, 6), width=0, anchor="center", **more)
+        looks = [("disabled", "#f1f5f9"), ("pressed", down), ("active", hover)]
+        st.map(name, background=looks, lightcolor=looks, darkcolor=looks,
+               foreground=[("disabled", FAINT)], bordercolor=[("disabled", LINE), ("focus", ACCENT)])
+
+    flat("TButton", CARD, INK, "#cbd5e1", "#eef2ff", "#e0e7ff")
+    flat("Primary.TButton", ACCENT, "#ffffff", ACCENT, ACCENT_HOVER, ACCENT_DOWN, font=fonts["bold"])
+    flat("Danger.TButton", CARD, DANGER, "#fecaca", DANGER_SOFT, "#fee2e2")
+
+    st.configure("TEntry", fieldbackground=CARD, bordercolor="#cbd5e1", lightcolor=CARD, darkcolor=CARD,
+                 padding=(8, 5))
+    st.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+           fieldbackground=[("readonly", "#f8fafc")])
+
+    # the tabs: radio buttons without their dot, the open one in the page's colour
+    st.layout("Tab.TRadiobutton", [("Radiobutton.padding", {"sticky": "nswe", "children": [
+        ("Radiobutton.focus", {"sticky": "nswe", "children": [("Radiobutton.label", {"sticky": "nswe"})]})]})])
+    st.configure("Tab.TRadiobutton", background=BAND, foreground=BAND_INK, font=(family, 11, "bold"),
+                 padding=(24, 9), focuscolor=FAINT, anchor="center")
+    st.map("Tab.TRadiobutton", background=[("selected", PAGE), ("active", BAND_HOVER)],
+           foreground=[("selected", INK), ("active", "#ffffff")], focuscolor=[("selected", ACCENT)])
+
+    st.configure("Busy.Horizontal.TProgressbar", background=ACCENT, troughcolor=LINE, bordercolor=LINE,
+                 lightcolor=ACCENT, darkcolor=ACCENT, thickness=5)
+    st.configure("Log.Vertical.TScrollbar", background="#334155", troughcolor=BAND, bordercolor=BAND,
+                 lightcolor="#334155", darkcolor="#334155", arrowcolor=BAND_INK, gripcount=0, arrowsize=13)
+    st.map("Log.Vertical.TScrollbar", background=[("active", "#475569")])
+    return fonts
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--self-check":
         return self_check(sys.argv[2])
     import tkinter as tk
-    from tkinter import filedialog, messagebox, scrolledtext, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     root = tk.Tk()
     root.title("NBT Dash and NBT HUD Installer" + (" " + nbtdash.version() if nbtdash.packaged() else ""))
     root.minsize(760, 560)
+    fonts = make_style(root)
     events = queue.Queue()
 
     def emit(line):
@@ -221,48 +285,88 @@ def main():
     ctl = Controller(emit, ask, done)
     load_settings(ctl)
 
-    # which app: every button below acts on this one only
-    pick = ttk.LabelFrame(root, text="App", padding=8)
-    pick.pack(fill="x", padx=10, pady=(10, 4))
+    def label(parent, text="", font="text", fg=INK, bg=CARD, **more):
+        return tk.Label(parent, text=text, font=fonts[font], fg=fg, bg=bg, bd=0, **more)
+
+    def card(title=None):
+        box = tk.Frame(page, bg=CARD, highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE)
+        box.pack(fill="x", pady=(0, 10))
+        inner = tk.Frame(box, bg=CARD)
+        inner.pack(fill="x", padx=14, pady=(9, 11))
+        if title:
+            label(inner, title.upper(), "head", MUTED).pack(anchor="w", pady=(0, 5))
+        return inner
+
+    # which app: a tab each, and every button below acts on the open one only
+    band = tk.Frame(root, bg=BAND)
+    band.pack(fill="x")
+    top = tk.Frame(band, bg=BAND)
+    top.pack(fill="x", padx=18, pady=(12, 8))
+    label(top, "NBT Installer", "title", "#ffffff", BAND).pack(side="left")
+    if nbtdash.packaged():
+        label(top, "v" + nbtdash.version(), "small", FAINT, BAND).pack(side="right")
+    tabs = tk.Frame(band, bg=BAND)
+    tabs.pack(fill="x", padx=18)
     chosen = tk.StringVar(value=ctl.app().key)
+    about = tk.StringVar()
 
     def picked():
         for key, var in fields.items():
             ctl.settings[key] = var.get().strip()
         ctl.pick(chosen.get())
         show_build()
+        show_tab()
         state.set("Not checked yet")
         for b, only in app_buttons:
             b.configure(state="normal" if only in (None, ctl.app().key) else "disabled")
     for a in nbtdash.APPS.values():
-        ttk.Radiobutton(pick, text=a.title, value=a.key, variable=chosen, command=picked).pack(side="left", padx=(0, 16))
-    ttk.Label(pick, text="NBT Dash: dashboard and fault codes.  NBT HUD: engine speed in the head-up display.",
-              foreground="#666").pack(side="left")
+        ttk.Radiobutton(tabs, text=a.title, value=a.key, variable=chosen, command=picked,
+                        style="Tab.TRadiobutton").pack(side="left", padx=(0, 4))
+    label(tabs, fg=FAINT, bg=BAND, textvariable=about, font="small").pack(side="left", padx=(14, 0))
+
+    foot = label(root, "To switch an app off without a laptop: a USB stick with a file named disable_nbtdash.txt "
+                       "(NBT Dash) or disable_nbthud.txt (NBT HUD). Never run shutdown on the head unit.",
+                 "small", MUTED, PAGE, justify="left", anchor="w")
+    foot.pack(side="bottom", fill="x", padx=18, pady=(6, 10))     # before the log: a small window keeps it
+    foot.bind("<Configure>", lambda e: foot.configure(wraplength=e.width - 4))
+
+    page = tk.Frame(root, bg=PAGE)
+    page.pack(fill="both", expand=True, padx=18, pady=(12, 0))
 
     # connection
-    conn = ttk.LabelFrame(root, text="Head unit (ENET cable)", padding=8)
-    conn.pack(fill="x", padx=10, pady=4)
+    conn = card("Head unit (ENET cable)")
+    grid = tk.Frame(conn, bg=CARD)
+    grid.pack(fill="x")
     fields = {}
-    for col, (key, label, width) in enumerate((("ip", "Address", 16), ("port", "Port (empty: 22, then 31)", 6),
-                                               ("user", "User", 8))):
-        ttk.Label(conn, text=label).grid(row=0, column=col, sticky="w", padx=(0, 6))
+    for col, (key, text, width) in enumerate((("ip", "Address", 16), ("port", "Port (empty: 22, then 31)", 6),
+                                              ("user", "User", 8))):
+        label(grid, text, "small", MUTED).grid(row=0, column=col, sticky="w", padx=(0, 10))
         var = tk.StringVar(value=ctl.settings[key])
-        ttk.Entry(conn, textvariable=var, width=width).grid(row=1, column=col, sticky="we", padx=(0, 10))
+        ttk.Entry(grid, textvariable=var, width=width, font=fonts["text"]).grid(row=1, column=col, sticky="we",
+                                                                                padx=(0, 10))
         fields[key] = var
-    ttk.Label(conn, text="Password").grid(row=0, column=3, sticky="w")
+    label(grid, "Password", "small", MUTED).grid(row=0, column=3, sticky="w")
     password = tk.StringVar(value=nbtdash.saved_password() or "")
-    ttk.Entry(conn, textvariable=password, show="•", width=14).grid(row=1, column=3, sticky="we")
+    ttk.Entry(grid, textvariable=password, show="•", width=14, font=fonts["text"]).grid(row=1, column=3,
+                                                                                        sticky="we")
     remember = tk.BooleanVar(value=nbtdash.saved_password() is not None)   # off until you choose to keep one
-    ttk.Checkbutton(conn, text="Remember on this computer", variable=remember).grid(row=2, column=3, sticky="w")
+    tk.Checkbutton(grid, text="Remember on this computer", variable=remember, font=fonts["small"], bg=CARD,
+                   fg=INK, activebackground=CARD, activeforeground=INK, selectcolor=CARD, bd=0,
+                   highlightthickness=1, highlightbackground=CARD, highlightcolor=ACCENT).grid(
+        row=2, column=3, sticky="w", pady=(3, 0))
+    for col, weight in enumerate((3, 3, 2, 3)):
+        grid.columnconfigure(col, weight=weight)
 
-    build = ttk.LabelFrame(root, text="Build to install", padding=8)
-    build.pack(fill="x", padx=10, pady=4)
+    build = card("Build to install")
+    line = tk.Frame(build, bg=CARD)
+    line.pack(fill="x")
     fields["payload"] = tk.StringVar(value=ctl.settings["payload"])
     shown = tk.StringVar()   # a release: "Built in: ...", or the folder you chose; not for typing in
     if nbtdash.packaged():
-        ttk.Entry(build, textvariable=shown, state="readonly").pack(side="left", fill="x", expand=True)
+        ttk.Entry(line, textvariable=shown, state="readonly", font=fonts["text"]).pack(side="left", fill="x",
+                                                                                       expand=True)
     else:
-        ttk.Entry(build, textvariable=fields["payload"]).pack(side="left", fill="x", expand=True)
+        ttk.Entry(line, textvariable=fields["payload"], font=fonts["text"]).pack(side="left", fill="x", expand=True)
 
     def show_build():
         fields["payload"].set(ctl.settings["payload"])
@@ -279,8 +383,8 @@ def main():
     def use_own():
         ctl.settings["payload"] = str(ctl.app().payload)
         show_build()
-    ttk.Button(build, text="Choose…", command=browse).pack(side="left", padx=(6, 0))
-    own = ttk.Button(build, text="Use built-in", command=use_own)
+    ttk.Button(line, text="Choose…", command=browse).pack(side="left", padx=(8, 0))
+    own = ttk.Button(line, text="Use built-in", command=use_own)
     if nbtdash.packaged():
         own.pack(side="left", padx=(6, 0))
     show_build()
@@ -288,10 +392,19 @@ def main():
 
     # state and buttons
     state = tk.StringVar(value="Not checked yet")
-    top = ttk.Frame(root, padding=(10, 4))
-    top.pack(fill="x")
-    ttk.Label(top, text="State:").pack(side="left")
-    ttk.Label(top, textvariable=state, font=("TkDefaultFont", 11, "bold")).pack(side="left", padx=6)
+    actions = card()
+    head = tk.Frame(actions, bg=CARD)
+    head.pack(fill="x", pady=(0, 9))
+    label(head, "STATE", "head", MUTED).pack(side="left")
+    pill = label(head, font="bold", textvariable=state, padx=12, pady=3)
+    pill.pack(side="left", padx=10)
+    progress = ttk.Progressbar(head, mode="indeterminate", length=140, style="Busy.Horizontal.TProgressbar")
+
+    def colour_state(*_):
+        bg, fg = STATE_COLOURS.get(state.get(), PLAIN)
+        pill.configure(bg=bg, fg=fg)
+    state.trace_add("write", colour_state)
+    colour_state()
 
     widgets = []
     app_buttons = []   # (button, the app it is for, or None for both)
@@ -301,29 +414,44 @@ def main():
             (("Backup", "backup"), ("Get build libraries", "libs"), ("First read (no install)", "probe"),
              ("Fault codes", "faults"), ("HUD rpm on", "hud-on"), ("HUD rpm off", "hud-off"),
              ("Reboot head unit", "reboot")))
+    looks = {"install": "Primary.TButton", "uninstall": "Danger.TButton", "reboot": "Danger.TButton"}
     for row in rows:
-        buttons = ttk.Frame(root, padding=(10, 2))
-        buttons.pack(fill="x")
-        for label, action in row:
-            b = ttk.Button(buttons, text=label, command=lambda a=action: run(a))
-            b.pack(side="left", padx=(0, 6))
+        buttons = tk.Frame(actions, bg=CARD)
+        buttons.pack(fill="x", pady=(0 if row is rows[0] else 7, 0))
+        for column, (text, action) in enumerate(row):
+            b = ttk.Button(buttons, text=text, command=lambda a=action: run(a), style=looks.get(action, "TButton"))
+            b.grid(row=0, column=column, padx=(0, 6))
             widgets.append(b)
             only = (nbtdash.NBT_DASH.key if action in nbtdash.DASH_ONLY else
                     nbtdash.NBT_HUD.key if action in nbtdash.HUD_ONLY else None)
             app_buttons.append((b, only))
 
-    log = scrolledtext.ScrolledText(root, height=18, state="disabled", wrap="word", font=("TkFixedFont", 10))
-    log.pack(fill="both", expand=True, padx=10, pady=(4, 4))
+    def show_tab():
+        """the open tab: its description, and only the buttons that work for its app"""
+        about.set(ABOUT.get(ctl.app().key, ""))
+        for b, only in app_buttons:
+            if only in (None, ctl.app().key):
+                b.grid()
+            else:
+                b.grid_remove()
+    show_tab()
 
-    foot = ttk.Frame(root, padding=(10, 0, 10, 10))
-    foot.pack(fill="x")
-    ttk.Label(foot, text="To switch an app off without a laptop: a USB stick with a file named disable_nbtdash.txt "
-                         "(NBT Dash) or disable_nbthud.txt (NBT HUD). Never run shutdown on the head unit.",
-              foreground="#666").pack(side="left")
+    console = tk.Frame(page, bg=BAND)
+    console.pack(fill="both", expand=True)
+    log = tk.Text(console, height=11, width=118, state="disabled", wrap="word", font=fonts["mono"], bg=BAND,
+                  fg="#e2e8f0", bd=0, highlightthickness=0, padx=12, pady=8, selectbackground=ACCENT,
+                  selectforeground="#ffffff", inactiveselectbackground="#334155")
+    scroll = ttk.Scrollbar(console, orient="vertical", command=log.yview, style="Log.Vertical.TScrollbar")
+    log.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    log.pack(side="left", fill="both", expand=True)
+    log.tag_configure("stopped", foreground="#fca5a5", font=fonts["mono-bold"])
+    log.tag_configure("action", foreground="#93c5fd", font=fonts["mono-bold"])
 
     def add(line):
+        tag = "stopped" if line.startswith("STOPPED:") else "action" if line.startswith("=== ") else ()
         log.configure(state="normal")
-        log.insert("end", line + "\n")
+        log.insert("end", line + "\n", tag)
         log.see("end")
         log.configure(state="disabled")
 
@@ -331,6 +459,12 @@ def main():
         for b, only in app_buttons:
             b.configure(state="disabled" if on or only not in (None, ctl.app().key) else "normal")
         root.configure(cursor="watch" if on else "")
+        if on:
+            progress.pack(side="right")
+            progress.start(12)
+        else:
+            progress.stop()
+            progress.pack_forget()
 
     def run(action):
         for key, var in fields.items():

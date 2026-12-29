@@ -3,6 +3,15 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.3 - 2026-12-29
+
+### Installer
+
+- A new look, with a tab each for NBT Dash and NBT HUD in place of the two radio buttons
+- Each tab shows only the buttons that work for its app; before, the others were greyed out
+- The state is coloured, a bar moves while an action runs, and the log marks errors in red
+- What the buttons do has not changed
+
 ## 0.5.2 - 2026-12-29
 
 ### Reboot head unit

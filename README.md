@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.5.2](../../releases/tag/v0.5.2). Version 0.2.0 has run in one car, a
+> **Status: pre-release.** The current release is [0.5.3](../../releases/tag/v0.5.3). Version 0.2.0 has run in one car, a
 > 2014 X5 30d (F15); what later versions add was checked in the emulator. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
@@ -63,7 +63,9 @@ values and fault codes are made up.
 
 ### Installer
 
-![The installer window with NBT Dash picked](docs/images/installer-app.png)
+![The installer window on its NBT Dash tab](docs/images/installer-app.png)
+
+NBT Dash and NBT HUD each have a tab. A tab shows the buttons that work for its app.
 
 ## Install
 
@@ -72,7 +74,7 @@ Park the car, connect the cable and switch the ignition on.
 
 1. Download `NBT-Dash-Installer-<version>.exe` from [Releases](../../releases) and start it. Python and both apps are
    inside. It is not signed, so Windows SmartScreen may warn.
-2. Pick **NBT Dash** or **NBT HUD** at the top and press **Check**. Every button acts on the picked app only.
+2. Open the **NBT Dash** or **NBT HUD** tab and press **Check**. Every button acts on the open tab's app only.
 3. NBT Dash: press **First read**. It runs the reader once from RAM with nothing installed and saves what your car
    answers on the laptop.
 4. Press **Install**, then **Reboot head unit** (or hold the volume button for about 30 s). Leave the head unit on for
