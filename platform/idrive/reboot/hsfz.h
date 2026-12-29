@@ -116,7 +116,8 @@ static void hsfz_hex(FILE* log, const char* what, const unsigned char* b, unsign
     fflush(log);
 }
 
-/* send one UDS request to the head unit; its reply's UDS bytes (positive, or a final 7F) into resp (cap bytes).
+/* send one UDS request to the head unit; its reply's UDS bytes (positive, or a final 7F) into resp (cap bytes, which
+ * hold the frame's two address bytes too while it is read: a reply has at most cap - 2).
  * Returns the reply length, or an HSFZ_ERR_*. ms: how long to wait for each frame (responsePending waits again). */
 static int hsfz_request(int s, const unsigned char* req, unsigned n, unsigned char* resp, unsigned cap, int ms,
                         FILE* log)
@@ -139,7 +140,7 @@ static int hsfz_request(int s, const unsigned char* req, unsigned n, unsigned ch
             if (r < 0) return r;
             plen = ((unsigned)hdr[0] << 24) | ((unsigned)hdr[1] << 16) | ((unsigned)hdr[2] << 8) | hdr[3];
             ctrl = ((unsigned)hdr[4] << 8) | hdr[5];
-            if (plen > cap + 2) { if (log) fprintf(log, "  frame of %u bytes, too long\n", plen); return HSFZ_ERR_FRAME; }
+            if (plen > cap) { if (log) fprintf(log, "  frame of %u bytes, too long\n", plen); return HSFZ_ERR_FRAME; }
             if (plen && (r = hsfz_read_exact(s, resp, plen, ms)) < 0) return r;
             if (ctrl == 0x0002) continue;                         /* the acknowledgement of our request */
             if (ctrl == 0x0012) {                                 /* alive check */

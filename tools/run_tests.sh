@@ -21,12 +21,17 @@ for f in main most_link; do
 done
 "$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/main.o" "$out/most_link.o" platform/most-dsi/most/client.cpp \
     platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_dash_reader_most" 2>/dev/null
+# the MOST client's joining of segmented messages, and the reboot's frames
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi tests/test_most_reassembler.cpp -o "$out/test_most_reassembler"
+"$out/test_most_reassembler"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hsfz.cpp -o "$out/test_hsfz"
+"$out/test_hsfz"
 # the page: its model and view, then its whole life in the platform with iDrive stood in
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_page_model.cpp -o "$out/test_page_model"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_fault_book.cpp -o "$out/test_fault_book"
 "$out/test_fault_book"
 "$out/test_page_model"
-"$CXX" -std=gnu++11 -Wall -Wextra -Wno-missing-field-initializers -I. tests/test_page_host.cpp -lpthread -o "$out/test_page_host"
+"$CXX" -std=gnu++11 -Wall -Wextra -Werror -Wno-missing-field-initializers -I. tests/test_page_host.cpp -lpthread -o "$out/test_page_host"
 PWD="$(pwd)" "$out/test_page_host" > "$out/page.log" 2>&1 || { cat "$out/page.log"; exit 1; }
 tail -n 1 "$out/page.log"
 # the layout: within iDrive's limits, and page/plan.hpp as committed

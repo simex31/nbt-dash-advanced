@@ -3,7 +3,7 @@
 //   request  19 02 <mask>
 //   answer   59 02 <availability mask> { <dtc hi> <dtc mid> <dtc lo> <status> } ...
 // BMW shows a fault code as the three DTC bytes in hex, e.g. 120308. Status bits are ISO 14229-1.
-// None of the NBT projects read fault codes yet, so this request has not gone through the head unit's tunnel on any car.
+// It has gone through the head unit's tunnel on one car, an F15 30d (docs/CAR-LOGS-F15-30D.md).
 #ifndef NBT_DASH_CORE_DTC_HPP
 #define NBT_DASH_CORE_DTC_HPP
 
