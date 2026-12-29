@@ -3,6 +3,32 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.0 - 2026-12-29
+
+The HUD fixes come from a drive with an F15 and were checked in the emulator; they have not run in a car yet.
+
+### NBT HUD
+
+- The engine speed shows without NBT Dash having been opened first
+- The bar and the drawn gear no longer stop while "Bar with confirmation" is unticked: when the cluster refuses them,
+  they are sent with a confirmation by themselves
+- The drawn gear shows at once, not only after the first gear change
+- Gear A: the gear stands on the line above the engine speed, which is no longer cut off from 1000 rpm on
+- Gear C: the rpm dial stands further right, clear of BMW's bar and text
+- New in HUD settings: Area test, for a parked car. Its four checkboxes draw numbers into other parts of the HUD, to find
+  out where there is room; the log has the answers. They are unticked at every restart
+- After a refusal, switching the HUD rpm off and on tries again; before, only a restart of the head unit did
+- On a slow bus the newest engine speed is shown, not a queue of old ones
+
+### Both apps
+
+- Work on head units whose MOST server is version 4.3; NBT HUD needed 4.4 before
+- NBT HUD no longer uses any file of NBT Dash
+
+### NBT Dash
+
+- The page reads the fault memory's file only after a new scan, not three times a second
+
 ## 0.4.0 - 2026-12-28
 
 ### NBT HUD
