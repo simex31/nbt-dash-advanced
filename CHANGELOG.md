@@ -3,6 +3,18 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.1 - 2026-12-29
+
+### NBT HUD
+
+- New in HUD settings: Navigation log, off until ticked. It writes down which messages the head unit's navigation sends,
+  to find out whether the map's speed limit is among them. It only listens, leaves out text such as street names, and is
+  unticked at every restart. Nothing else changes
+
+### Installer
+
+- Saving the logs also fetches the navigation log
+
 ## 0.5.0 - 2026-12-29
 
 The HUD fixes come from a drive with an F15 and were checked in the emulator; they have not run in a car yet.
