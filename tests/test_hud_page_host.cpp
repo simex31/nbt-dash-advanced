@@ -8,6 +8,7 @@
 #define NBTHUD_PAGE_GEAR "gear"
 #define NBTHUD_PAGE_BAR_RPM "bar-rpm"
 #define NBTHUD_PAGE_AREA "area"
+#define NBTHUD_PAGE_NAV "nav"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
 #define NBTHUD_PAGE_HOME "."
@@ -93,13 +94,14 @@ int main() {
     page_runtime::OptionPages::poster() = &sidePost;
     write("gear-now", "8\n");                    // from before iDrive's restart
     write("area2", "1\n");
+    write("nav", "1\n");
     bmw::IDispatcher dispatcher;
     bmw::Bundle bundle;
     assert(wrapper_page::allow());
     HudScreen hud;
     Page page(dispatcher, "test", bundle, bundle, hud);
     assert(page.start());
-    assert(access("gear-now", F_OK) != 0 && access("area2", F_OK) != 0);
+    assert(access("gear-now", F_OK) != 0 && access("area2", F_OK) != 0 && access("nav", F_OK) != 0);
     // the HUD rpm off: nothing is asked of iDrive
     for (unsigned i = 0; i < 100; ++i) usleep(2000);
     assert(!side.load() && !bmw::subscriptions);
@@ -262,6 +264,13 @@ int main() {
     bmw::pressAction(Ids::area_pick + 1); runSide();
     assert(access("area1", F_OK) == 0 && access("area2", F_OK) != 0 && access("area3", F_OK) == 0);
     assert(bmw::model_bools[Ids::area_tick] == 1 && bmw::model_bools[Ids::area_tick + 1] == 0);
+    // HUD settings > Navigation log: one checkbox
+    bmw::shown(Ids::nav); runSide();
+    assert(bmw::model_bools[Ids::nav_tick] == 0 && strstr(bmw::model_texts[Ids::nav_line], "Only listens"));
+    bmw::pressAction(Ids::nav_pick); runSide();
+    assert(bmw::model_bools[Ids::nav_tick] == 1 && access("nav", F_OK) == 0 && access("area2", F_OK) != 0);
+    bmw::pressAction(Ids::nav_pick); runSide();
+    assert(bmw::model_bools[Ids::nav_tick] == 0 && access("nav", F_OK) != 0);
     assert(access("draw", F_OK) == 0);           // the HUD rpm switch is another file
     page.close();
     printf("hud page life cycle passed; the screen is %u bytes, the page %u\n", unsigned(sizeof(HudScreen)),

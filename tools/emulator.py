@@ -86,7 +86,7 @@ while :; do
 echo NBTDASH_LOG_BEGIN
 /boot/bin/ls -l {plugins}/* /fs/ram3/
 for f in nbtdash-page.log nbtdash-reader.log nbtdash-reader.out nbtdash-car nbtdash-values nbtdash-faults \
-nbthud-page.log nbthud.log nbthud.out nbthud-status; do
+nbthud-page.log nbthud.log nbthud-nav.log nbthud.out nbthud-status; do
 if [ -f /fs/ram3/$f ]; then echo "== $f"; /boot/bin/cat /fs/ram3/$f; echo; fi
 done
 echo NBTDASH_LOG_END

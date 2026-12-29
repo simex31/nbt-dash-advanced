@@ -2,6 +2,7 @@
 // PC tests of nbt-hud's logic (apps/nbt-hud/hud.hpp): a pretend car's Vehicle block and cluster, every command checked
 // byte for byte against nbt_cluster's formats. Run by tools/run_tests.sh.
 #include "apps/nbt-hud/hud.hpp"
+#include "apps/nbt-hud/nav_log.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -702,6 +703,65 @@ void dial() {
     }
 }
 
+hud::Heard heard(uint8_t block, uint16_t fkt, const char* bytes, size_t n) {
+    hud::Heard m;
+    memset(&m, 0, sizeof m);
+    m.src = 0x3002; m.dst = 0x0101; m.fblock = block; m.fkt = fkt; m.op = hud::kOpStatus; m.len = unsigned(n);
+    memcpy(m.data, bytes, n > sizeof m.data ? sizeof m.data : n);
+    return m;
+}
+// HUD settings > Navigation log: a speed limit is found in messages of any form; places and street names stay out
+void navLog() {
+    Lines log;
+    static hud::NavLogOf<Lines> n(log);
+    n.take(heard(0x52, 0x100, "\x32", 1), 0);
+    CHECK(log.v.empty());                                              // unticked: nothing
+    n.set(true, 0);
+    const int limits[] = {50, 70, 100, 50};
+    for (long long t = 0; t < 40000; t += 100) {
+        const int limit = limits[t / 10000];
+        const char alone[] = {char(limit)};
+        // a position that moves on, a counter, the limit: in one message
+        const char mixed[] = {char(0x2A), char(t / 100), char(t / 700), char(limit), char(t / 300)};
+        // a position that stands still for 10 s at a time
+        const char place[] = {char(0x25), char(0x6B + t / 10000), char(0xB3 + t / 10000), char(0x57), char(0x47), char(0xC1 + t / 10000), char(0x3D), char(0x59)};
+        n.take(heard(0x52, 0x101, alone, 1), t);
+        n.take(heard(0x52, 0x102, mixed, 5), t);
+        n.take(heard(0x52, 0x103, place, 8), t);
+        n.take(heard(0x52, 0x104, t < 20000 ? "Hauptstrasse 7 Berlin" : "Ringstrasse 11 Berlin", 21), t);
+        n.take(heard(0x52, 0x105, t < 20000 ? "Amselweg" : "Gartenst", 8), t);
+        n.take(heard(0x25, 0x106, t < 20000 ? "\x32" : "\x46", 1), t);   // another block: only that it was heard
+        n.step(t);
+    }
+    CHECK(log.has("52/00 101 op C heard: from 3002 to 0101, 1 bytes: 50"));
+    CHECK(log.has("52/00 101 op C byte 0: 50 -> 70") && log.has("52/00 101 op C byte 0: 70 -> 100") && log.has("52/00 101 op C byte 0: 100 -> 50"));
+    CHECK(log.has("52/00 102 op C byte 3: 50 -> 70") && log.has("52/00 102 op C byte 3: 100 -> 50"));
+    CHECK(!log.has("102 op C byte 1") && !log.has("102 op C byte 2") && !log.has("102 op C byte 4"));
+    CHECK(log.has("52/00 103 op C heard: from 3002 to 0101, 8 bytes: .. .. .. .. .. .. .. .."));
+    size_t place = 0;                                                  // three moves of three bytes: one of them looks like 110
+    for (size_t i = 0; i < log.v.size(); ++i) place += log.v[i].find("103 op C byte") != std::string::npos;
+    CHECK(place <= 1);
+    CHECK(log.has("52/00 104 op C heard: from 3002 to 0101, 21 bytes") && !log.has("21 bytes:") && !log.has("104 op C byte"));
+    CHECK(log.has("52/00 105 op C heard: from 3002 to 0101, 8 bytes") && !log.has("8 bytes: 6") && !log.has("105 op C byte"));
+    CHECK(log.has("25/00 106 op C heard: from 3002 to 0101, 1 bytes") && !log.has("106 op C byte"));
+    n.set(false, 40000);
+    const size_t lines = log.v.size();
+    CHECK(lines < 25 && log.has("navigation log: unticked"));
+    n.take(heard(0x52, 0x107, "\x32", 1), 41000);
+    CHECK(log.v.size() == lines);
+    // it cannot fill its log: a byte that changes for ever is given up, functions without end are only counted
+    n.set(true, 50000);
+    const size_t before = log.v.size();
+    for (long long t = 50000; t < 550000; t += 2000) {
+        const char v[] = {char(t / 2000)};
+        n.take(heard(0x05, 0x200, v, 1), t);
+        for (int i = 0; i < 4; ++i) n.take(heard(0x52, uint16_t(0x300 + t / 500 + i), v, 1), t);
+        n.step(t + 1900);
+    }
+    CHECK(log.has("changes often: no more of it") && log.has("not kept"));
+    CHECK(log.v.size() - before < 320 + 40 + 12);
+}
+
 // HUD settings > Area test: number and frame into both areas of a pair, inside the size the cluster gives; its refusals
 // leave the rpm alone; nothing of it stays
 void areaTest() {
@@ -1140,6 +1200,7 @@ int main() {
     dial();
     slowBus();
     areaTest();
+    navLog();
     othersDraw();
     refused();
     staleAndDown();

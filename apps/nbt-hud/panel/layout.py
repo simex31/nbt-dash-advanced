@@ -30,7 +30,8 @@ OPT = dict(settings=53, settings_event=9053,
            gear_a=841, gear_b=842, gear_c=843, bar_ack=844, gear_a_tick=680, gear_b_tick=681, gear_c_tick=682,
            bar_ack_tick=683, gear_none=845, gear_none_tick=684,
            bar_rpm=52, bar_rpm_event=9052, bar_rpm_pick=851, bar_rpm_tick=685,
-           areas=54, areas_event=9054, area_count=4, area_pick=861, area_tick=620, area_line=625, area_lines=2)
+           areas=54, areas_event=9054, area_count=4, area_pick=861, area_tick=620, area_line=625, area_lines=2,
+           nav=55, nav_event=9055, nav_pick=871, nav_tick=640, nav_line=641, nav_lines=2)
 AREAS = ("1: wide area (15, 16)", "2: lane row (0A, 0B)", "3: second arrow (08, 09)", "4 to 7: left of the arrow")   # as area_test.hpp
 BAR_RPM = (6000, 7000, 8000)   # as bar_rpm.hpp
 FIRST_TEXT = 3   # 1 and 2: the app's name (build.py)
@@ -70,7 +71,7 @@ class Layout:
 
     def option_pages(self):
         """HUD settings, a menu as NBT Dash's Settings: Config (the gear in the HUD, the bar's confirmation), Bar
-        max rpm (the rpm of a full bar), About (version, who built it, credits) and Area test (area_test.hpp). page/hud_screen.hpp fills the lines
+        max rpm (the rpm of a full bar), About (version, who built it, credits), Area test (area_test.hpp) and Navigation log (nav_log.hpp). page/hud_screen.hpp fills the lines
         and the ticks"""
         o = OptionPages(self.panel.tree.getroot(), FIRST_TEXT)
         self.options = o
@@ -79,6 +80,7 @@ class Layout:
         for i, (key, words) in enumerate((("config", "Config"), ("bar_rpm", "Bar max rpm"), ("about", "About"))):
             o.opens(menu, 701 + i, 801 + i, 602 + i, words, OPT[key])
         o.opens(menu, 704, 804, 608, "Area test", OPT["areas"])
+        o.opens(menu, 705, 805, 614, "Navigation log", OPT["nav"])
         config = o.state(OPT["config"], OPT["settings"], 605, "Config", OPT["config_event"], wide=True)
         for i, (key, words) in enumerate((("gear_none", "No gear"),
                                           ("gear_a", "Gear A: as text above the rpm"),
@@ -96,6 +98,10 @@ class Layout:
             o.checkbox(areas, 770 + i, OPT["area_pick"] + i, OPT["area_tick"] + i, 630 + i, words)
         for i in range(OPT["area_lines"]):
             o.line(areas, 775 + i, OPT["area_line"] + i)
+        nav = o.state(OPT["nav"], OPT["settings"], 615, "Navigation log", OPT["nav_event"], wide=True)
+        o.checkbox(nav, 780, OPT["nav_pick"], OPT["nav_tick"], 643, "Log the navigation's messages")
+        for i in range(OPT["nav_lines"]):
+            o.line(nav, 781 + i, OPT["nav_line"] + i)
         about = o.state(OPT["about"], OPT["settings"], 607, "About NBT HUD", OPT["event"], wide=True)
         for i in range(OPT["about_lines"]):
             o.line(about, 730 + i, OPT["about_line"] + i)

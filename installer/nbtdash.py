@@ -112,7 +112,8 @@ NBT_DASH = App("nbt-dash", "NBT Dash", "NbtDash", "nbtdash", "disable_nbtdash.tx
                (("Page log", "-page.log"), ("Reader log", "-reader.log"), ("Reader output", "-reader.out")),
                "Vehicle information > NBT Dash", own_files=("settings",))
 NBT_HUD = App("nbt-hud", "NBT HUD", "NbtHud", "nbthud", "disable_nbthud.txt",
-              (("Page log", "-page.log"), ("Service log", ".log"), ("Service output", ".out"), ("Status", "-status")),
+              (("Page log", "-page.log"), ("Service log", ".log"), ("Navigation log", "-nav.log"), ("Service output", ".out"),
+               ("Status", "-status")),
               "Vehicle information > NBT HUD", own_files=("draw", "options", "bar-ack", "gear", "bar-rpm", "bar-4000"),
               extra=["The HUD rpm starts switched off. Switch it on with the checkbox on the NBT HUD page, or "
                      "'hud-on' here.",

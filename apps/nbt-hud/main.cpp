@@ -29,6 +29,7 @@
 // nbt_cluster does. The process ends with _exit(): DSI keeps its callbacks until then.
 #include "apps/nbt-hud/draw_guard.hpp"
 #include "apps/nbt-hud/hud.hpp"
+#include "apps/nbt-hud/nav_log.hpp"
 #include "apps/nbt-hud/ram_files.h"
 #include "core/lock.hpp"
 #include "core/logfile.hpp"
@@ -73,7 +74,7 @@ long long nowMs() {
 
 struct FileLog : hud::Log {
     dash::LogFile file;
-    FileLog() : file(kLogFile) {}
+    explicit FileLog(const char* path) : file(path) {}
     void line(const char* text) {
         const long long t = nowMs();
         char b[300];
@@ -102,6 +103,38 @@ void keep(const most::View& m) {
     pthread_mutex_unlock(&g_mx);
 }
 void onMessage(const most::View& m, void*) { keep(m); }
+
+// HUD settings > Navigation log: every message that reaches us, cut, in a ring of its own, so none of the rpm's are lost
+hud::Heard g_heard[kRing];
+unsigned g_heardHead = 0, g_heardCount = 0, g_heardLost = 0;
+bool g_hear = false;
+void onAny(const most::View& m, most::MsgClass c, void*) {
+    if (c != most::kNormal && c != most::kNoInfo) return;
+    pthread_mutex_lock(&g_mx);
+    if (g_hear && g_listen) {
+        if (g_heardCount == kRing) ++g_heardLost;
+        else {
+            hud::Heard& e = g_heard[(g_heardHead + g_heardCount++) % kRing];
+            e.src = m.src; e.dst = m.dst; e.fkt = m.fkt; e.fblock = m.fblock; e.inst = m.inst; e.op = m.op; e.len = uint32_t(m.len);
+            memcpy(e.data, m.data, m.len > sizeof e.data ? sizeof e.data : m.len);
+        }
+    }
+    pthread_mutex_unlock(&g_mx);
+}
+void hear(bool on) {
+    pthread_mutex_lock(&g_mx);
+    if (on != g_hear) { g_hear = on; g_heardCount = 0; g_heardLost = 0; }
+    pthread_mutex_unlock(&g_mx);
+}
+unsigned takeHeard(hud::Heard (&batch)[kRing], unsigned& lost) {
+    pthread_mutex_lock(&g_mx);
+    const unsigned n = g_heardCount;
+    for (unsigned i = 0; i < n; ++i) batch[i] = g_heard[(g_heardHead + i) % kRing];
+    g_heardHead = (g_heardHead + n) % kRing; g_heardCount = 0;
+    lost = g_heardLost; g_heardLost = 0;
+    pthread_mutex_unlock(&g_mx);
+    return n;
+}
 
 // the main loop's side: everything waiting, oldest first, and how many. The buffers are swapped and stay in use, so
 // nothing is allocated or freed while the callback thread waits for the lock. Called with the lock held
@@ -243,7 +276,7 @@ bool openMost(FileLog& log) {
     }
     // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
     // else draws). No Set, no notification request, nothing else is registered
-    if (!g_most.addLinkListener(&onLink, NULL) ||
+    if (!g_most.addLinkListener(&onLink, NULL) || !g_most.setTap(&onAny, NULL) ||
         !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
         !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
         log.line("MOST routes could not be added");
@@ -283,7 +316,10 @@ int main(int argc, char** argv) {
     // the MOST client prints a line per message: never into a log or a terminal
     const int sink = open("/dev/null", O_WRONLY);
     if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0) return 3;
-    FileLog log;
+    FileLog log(kLogFile);
+    FileLog navFile(RAM3_NBTHUD_NAV_LOG);
+    static hud::NavLogOf<FileLog> navLog(navFile);
+    static hud::Heard heard[kRing];
     char line[160];
     snprintf(line, sizeof line, "nbt_hud start pid=%d, %s", int(getpid()),
              service ? "the installed service" : "started by hand");
@@ -372,6 +408,16 @@ int main(int argc, char** argv) {
         link = g_link; dropped = g_dropped; qFull = g_qFull; failed = g_sendFailed; sending = g_sendingSince;
         pthread_mutex_unlock(&g_mx);
         for (unsigned i = 0; i < taken; ++i) app.take(batch[i], now);
+        if (navLog.on()) {
+            unsigned lost = 0;
+            const unsigned n = takeHeard(heard, lost);
+            for (unsigned i = 0; i < n; ++i) navLog.take(heard[i], now);
+            if (lost) {
+                snprintf(line, sizeof line, "navigation log: %u messages came too fast and are missing", lost);
+                navFile.line(line);
+            }
+            navLog.step(now);
+        }
         if (link != shownLink) {
             snprintf(line, sizeof line, "MOST link: %s", most::linkStateName(link));
             log.line(line);
@@ -386,6 +432,12 @@ int main(int argc, char** argv) {
             static const char* const areas[hud::kTestAreas] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3"};
             for (int i = 0; i < hud::kTestAreas; ++i) app.setTest(i, exists(areas[i]));
             app.setLeftTest(exists(RAM3_NBTHUD_AREA "4"));
+            const bool nav = exists(RAM3_NBTHUD_NAV);
+            if (nav != navLog.on()) {
+                log.line(nav ? "navigation log: ticked (nbthud-nav.log)" : "navigation log: unticked");
+                navLog.set(nav, now);
+                hear(nav);
+            }
             const char design = firstChar(NBTHUD_GEAR);
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
             std::string full;

@@ -45,6 +45,10 @@ engine running, the car does not send the engine speed, and nothing is drawn.
   and a frame along its edges, while the engine speed is shown. The fourth draws 4 in the arrow's area and 5, 6 and 7
   further and further left of it, in place of the drawn gear. The log has the size and the refusals of each. Untick
   them before a route; a restart of iDrive unticks them too.
+- **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
+  listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
+  three bytes only those that could be a speed limit or a code, never text, so no street names. `save-logs` fetches it.
+  A restart of iDrive unticks it.
 
 ![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)
 
@@ -150,6 +154,7 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 | `hud.hpp`, `dial.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
 | `draw_guard.hpp` | the draw guard |
 | `area_test.hpp` | what HUD settings > Area test draws |
+| `nav_log.hpp` | what HUD settings > Navigation log writes down |
 | `main.cpp` | the service on the head unit: MOST client, threads, files and log |
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |
 | `codes.hpp`, `ram_files.h` | status codes and file names both parts share |

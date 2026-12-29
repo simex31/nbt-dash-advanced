@@ -32,6 +32,7 @@
 #define NBTHUD_PAGE_GEAR NBTHUD_GEAR
 #define NBTHUD_PAGE_BAR_RPM NBTHUD_BAR_RPM
 #define NBTHUD_PAGE_AREA RAM3_NBTHUD_AREA
+#define NBTHUD_PAGE_NAV RAM3_NBTHUD_NAV
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
 #define NBTHUD_PAGE_GEAR_AFTER_MS 5000
 #endif
@@ -67,6 +68,9 @@ public:
             options_.onAction(hud_page::OptionIds::area_pick + i, kAreaPick + i);
             unlink(areaFile(i));                 // a test ends with iDrive's next start
         }
+        options_.onShown(hud_page::OptionIds::nav, kNav);
+        options_.onAction(hud_page::OptionIds::nav_pick, kNavPick);
+        unlink(NBTHUD_PAGE_NAV);                 // and so does the log
         unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
@@ -145,7 +149,8 @@ public:
 private:
     enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
-               kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count };
+               kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count,
+               kNav = kAreaPickEnd, kNavPick };
 
     static const char* areaFile(unsigned i) {
         static const char* const files[hud_page::OptionIds::area_count] = {NBTHUD_PAGE_AREA "1", NBTHUD_PAGE_AREA "2", NBTHUD_PAGE_AREA "3",
@@ -226,6 +231,7 @@ private:
         if (job == unsigned(kMain)) static_cast<HudScreen*>(owner)->rows(page);
         else if (job == unsigned(kAbout)) about(page);
         else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
+        else if (job >= unsigned(kNav)) nav(page, job);
         else if (job >= unsigned(kAreas)) areas(page, job);
         else if (job >= unsigned(kBarRpm)) barRpm(page, job);
         else config(page, job);
@@ -291,6 +297,17 @@ private:
             "Parked, engine running, no route,",
             "Engine speed in HUD on. Ends with a restart."};
         for (unsigned i = 0; i < unsigned(Ids::area_lines); ++i) page.updateModel(Ids::area_line + i, lines[i]);
+    }
+
+    // HUD settings > Navigation log (nav_log.hpp): a RAM file too
+    static void nav(bmw::PluginApp& page, unsigned job) {
+        typedef hud_page::OptionIds Ids;
+        if (job == unsigned(kNavPick)) turn(NBTHUD_PAGE_NAV, access(NBTHUD_PAGE_NAV, F_OK) == 0);
+        page.updateModel(Ids::nav_tick, access(NBTHUD_PAGE_NAV, F_OK) == 0);
+        static const char* const lines[Ids::nav_lines] = {
+            "Only listens. Needs Engine speed in HUD on.",
+            "Save the logs before a restart."};
+        for (unsigned i = 0; i < unsigned(Ids::nav_lines); ++i) page.updateModel(Ids::nav_line + i, lines[i]);
     }
 
     static char gearDesign() {
