@@ -3,6 +3,17 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.2 - 2026-12-29
+
+### Reboot head unit
+
+- A diagnosis answer one or two bytes too long for the reboot program's buffer is refused; it was written past the
+  buffer's end. The head unit's usual answer is a few bytes long
+
+### Tests
+
+- New: the reboot's frames, and the joining of long MOST messages. Nothing else in the apps changes
+
 ## 0.5.1 - 2026-12-29
 
 ### NBT HUD
