@@ -7,6 +7,7 @@
 #define NBTHUD_PAGE_BAR_ACK "bar-ack"
 #define NBTHUD_PAGE_GEAR "gear"
 #define NBTHUD_PAGE_BAR_RPM "bar-rpm"
+#define NBTHUD_PAGE_AREA "area"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
 #define NBTHUD_PAGE_HOME "."
@@ -91,21 +92,26 @@ int main() {
     bmw::expected = 0;                           // the page itself shows no CDS property: the service reads the rpm
     page_runtime::OptionPages::poster() = &sidePost;
     write("gear-now", "8\n");                    // from before iDrive's restart
+    write("area2", "1\n");
     bmw::IDispatcher dispatcher;
     bmw::Bundle bundle;
     assert(wrapper_page::allow());
     HudScreen hud;
     Page page(dispatcher, "test", bundle, bundle, hud);
     assert(page.start());
-    assert(access("gear-now", F_OK) != 0);
+    assert(access("gear-now", F_OK) != 0 && access("area2", F_OK) != 0);
     // the HUD rpm off: nothing is asked of iDrive
     for (unsigned i = 0; i < 100; ++i) usleep(2000);
     assert(!side.load() && !bmw::subscriptions);
-    // on: the gear, asked for once without the page being shown, goes to the service's file at each change
+    // on: the gear, asked for once without the page being shown, goes to the service's file at each change. The engine
+    // speed is asked for too, so that the car sends it on MOST
     write("draw", "1\n");
     runSide();
     unlink("draw");
-    assert(bmw::subscriptions == 1 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
+    assert(bmw::subscriptions == 2 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
+    assert(!strcmp(bmw::properties[1].name, "engine.RPMSpeed") && bmw::properties[1].interval_ms == 500);
+    static const unsigned short speed[] = {'{','"','R','P','M','S','p','e','e','d','"',':','7','8','0','}',0};
+    assert(bmw::properties[1].handler.function(bmw::properties[1].handler.object, bmw::BasicString<unsigned short>(speed)));
     static const unsigned short third[] = {'{','"','g','e','a','r','"',':','7','}',0};
     static const unsigned short sixth[] = {'{','"','g','e','a','r','"',':','1','0','}',0};
     static const unsigned short error[] = {'{','}',0};
@@ -244,6 +250,18 @@ int main() {
     bmw::pressAction(Ids::bar_ack);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
+    // HUD settings > Area test: three checkboxes, each a file of its own
+    bmw::shown(Ids::areas); runSide();
+    assert(strstr(bmw::model_texts[Ids::area_line], "Parked") && strlen(bmw::model_texts[Ids::area_line + 1]) <= 46);
+    static const char* const areas[] = {"area1", "area2", "area3"};
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(bmw::model_bools[Ids::area_tick + i] == 0 && access(areas[i], F_OK) != 0);
+        bmw::pressAction(Ids::area_pick + i); runSide();
+        assert(bmw::model_bools[Ids::area_tick + i] == 1 && access(areas[i], F_OK) == 0);
+    }
+    bmw::pressAction(Ids::area_pick + 1); runSide();
+    assert(access("area1", F_OK) == 0 && access("area2", F_OK) != 0 && access("area3", F_OK) == 0);
+    assert(bmw::model_bools[Ids::area_tick] == 1 && bmw::model_bools[Ids::area_tick + 1] == 0);
     assert(access("draw", F_OK) == 0);           // the HUD rpm switch is another file
     page.close();
     printf("hud page life cycle passed; the screen is %u bytes, the page %u\n", unsigned(sizeof(HudScreen)),

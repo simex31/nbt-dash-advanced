@@ -2,8 +2,8 @@
 // The gear in the HUD: what iDrive's driving.gear numbers mean, and the shapes of the large drawn gear (design B).
 //
 // The numbers (CDS driving.gear): 1 N, 2 R, 3 P (nbt-aacp's pdc_state.hpp, car 2026-12-13); on the F15 30d's 8-speed
-// 5 to 9 are the gears 1 to 5: pulling away begins at 5 and it moves by one at a time (drive of 2026-12-27). 10 to 12
-// for the gears 6 to 8 follow from that and were not seen yet. 15 is a manual gearbox's "not available". Nothing tells
+// 5 to 10 are the gears 1 to 6: pulling away begins at 5 and it moves by one at a time (drives of 2026-12-27 and 28). 11
+// and 12 for the gears 7 and 8 follow from that and were not seen yet. 15 is a manual gearbox's "not available". Nothing tells
 // D from S or M.
 #ifndef APPS_NBT_HUD_GEAR_HPP
 #define APPS_NBT_HUD_GEAR_HPP

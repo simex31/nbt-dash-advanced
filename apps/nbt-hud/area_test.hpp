@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HUD settings > Area test: where the colour HUD's other drawing areas stand in the windscreen. Each ticked one gets a
+// frame along its edges and its number at the left, in the middle and at the right, so a photo shows the place and what is
+// cut off. For a parked car; the ticks are RAM files the page removes at every start of iDrive.
+#ifndef APPS_NBT_HUD_AREA_TEST_HPP
+#define APPS_NBT_HUD_AREA_TEST_HPP
+
+#include "apps/nbt-hud/gear.hpp"
+
+namespace hud {
+
+// pairs of areas, as nbt_cluster knows them (kF15Hud): 15/16 answered 286 x 150 on two cars, what BMW uses it for is not
+// known; 0A/0B the lane row; 08/09 the guiding arrow's, with a black background. The last two's sizes are a guess: the
+// cluster is asked first, and its answer counts
+struct TestArea { unsigned a, b; int w, h; };
+enum { kTestAreas = 3 };
+inline const TestArea& testArea(int i) {
+    static const TestArea areas[kTestAreas] = {{0x15, 0x16, 286, 150}, {0x0A, 0x0B, 207, 152}, {0x08, 0x09, 207, 152}};
+    return areas[i];
+}
+inline int testOf(unsigned area) {
+    for (int i = 0; i < kTestAreas; ++i) if (area == testArea(i).a || area == testArea(i).b) return i;
+    return -1;
+}
+
+inline Shape testBox(int x0, int y0, int x1, int y1) {
+    const Point p[] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    return Shape(p, p + 4);
+}
+inline std::vector<Shape> testShapes(int i, int w, int h) {
+    enum { kLine = 3, kGap = 8 };
+    std::vector<Shape> all;
+    const int r = w - 1, b = h - 1;
+    all.push_back(testBox(0, 0, r, kLine));
+    all.push_back(testBox(0, b - kLine, r, b));
+    all.push_back(testBox(0, 0, kLine, b));
+    all.push_back(testBox(r - kLine, 0, r, b));
+    const int high = (h - 2 * kGap) * 100 / 80, wide = (w - 2 * kGap) * 100 / 40, fits = high < wide ? high : wide;
+    const int percent = fits > 100 ? 100 : fits;                   // of a number 40 x 80
+    const int digit = 40 * percent / 100, y = (h - 80 * percent / 100) / 2;
+    const int at[] = {kGap, (w - digit) / 2, w - kGap - digit};
+    for (int k = 0; k < 3 && percent > 10; ++k) {
+        if (k != 1 && w < 3 * digit + 4 * kGap) continue;         // narrow: only the one in the middle
+        const std::vector<Shape> number = gearShapes(char('1' + i), at[k], y, percent);
+        all.insert(all.end(), number.begin(), number.end());
+    }
+    return all;
+}
+
+}
+#endif

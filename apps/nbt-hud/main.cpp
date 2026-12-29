@@ -383,6 +383,8 @@ int main(int argc, char** argv) {
         if (lastFiles < 0 || now - lastFiles >= 500) {
             lastFiles = now;
             app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
+            static const char* const areas[hud::kTestAreas] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3"};
+            for (int i = 0; i < hud::kTestAreas; ++i) app.setTest(i, exists(areas[i]));
             const char design = firstChar(NBTHUD_GEAR);
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
             std::string full;
