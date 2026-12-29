@@ -148,7 +148,8 @@ private:
                kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count };
 
     static const char* areaFile(unsigned i) {
-        static const char* const files[hud_page::OptionIds::area_count] = {NBTHUD_PAGE_AREA "1", NBTHUD_PAGE_AREA "2", NBTHUD_PAGE_AREA "3"};
+        static const char* const files[hud_page::OptionIds::area_count] = {NBTHUD_PAGE_AREA "1", NBTHUD_PAGE_AREA "2", NBTHUD_PAGE_AREA "3",
+                                                                          NBTHUD_PAGE_AREA "4"};
         return files[i];
     }
 

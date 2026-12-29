@@ -265,7 +265,7 @@ public:
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
-                 firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0), startsRefused_(false) {
+                 firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0), shapeAcks_(0), startsRefused_(false) {
         memset(pend_, 0, sizeof pend_);
         memset(barMs_, 0, sizeof barMs_);
         memset(testAcks_, 0, sizeof testAcks_);
@@ -353,6 +353,7 @@ public:
                 return;
             }
             ++acks_; streak_ = 0; lastAckMs_ = now;
+            if (isShape(m.fkt)) ++shapeAcks_;
             if (m.fkt == 0x227) ourBar(now);
             if (m.fkt == 0x227 && barStarts_ && ++barConfirmed_ == 10)   // a few may be nbt_cluster's own bars
                 log.line("the cluster confirms the bar although not asked: the arrows may still come 20 s late");
@@ -390,6 +391,7 @@ public:
     bool startsRefused() const { return startsRefused_; }   // the bar and the shapes have to ask for a confirmation
     unsigned errors() const { return errors_; }
     unsigned shapeErrors() const { return shapeErrors_; }   // our polygons and swaps the cluster refused
+    unsigned shapeAcks() const { return shapeAcks_; }       // and those it confirmed
     unsigned foreign() const { return foreign_; }
     // HUD settings > Area test (area_test.hpp)
     enum { kImageGetSize = 0xC04 };
@@ -471,7 +473,7 @@ private:
     bool barStarts_, barErrorSaid_;      // the bar goes out as a Start; the cluster's error to it was logged
     unsigned barConfirmed_;
     long long firstShapeMs_;             // when a shape first went out as a Start, -1 never
-    unsigned shapesConfirmed_, shapeErrors_;
+    unsigned shapesConfirmed_, shapeErrors_, shapeAcks_;
     bool startsRefused_;
     unsigned testAcks_[kTestAreas], testErrors_[kTestAreas];
     int testSize_[kTestAreas][2];
@@ -595,7 +597,7 @@ public:
           drawn_(0), gearSeen_(0), gear_(0), shownAt_(-1), answer_(kAwaited),
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
-          confirmed_(false), redraw_(false) {
+          confirmed_(false), redraw_(false), left_(false), leftMs_(-1), leftAcks_(0), leftErrors_(0) {
         for (int i = 0; i < kTestAreas; ++i) { const Test none = {false, false, false, false, 0}; test_[i] = none; }
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
@@ -653,13 +655,20 @@ public:
         log_.line(line);
     }
 
+    // and its fourth, which takes the drawn gear's place while ticked
+    void setLeftTest(bool on) {
+        if (on == left_) return;
+        left_ = on;
+        log_.line(on ? "area test 4 (left of the arrow's area 04 and 05): ticked" : "area test 4 (left of the arrow's area 04 and 05): unticked");
+    }
+
     // the installed service's draw guard (draw_guard.hpp): asked before the HUD is first written to in a run
     void setGuard(DrawGuard* guard) { guard_ = guard; }
     // the same for the drawn gear (design B): shapes and swaps, which the rpm's proof says nothing about
     void setGearGuard(DrawGuard* guard) { gearGuard_ = guard; }
     // and for the dial (design C), which is drawn over and over
     void setDialGuard(DrawGuard* guard) { dialGuard_ = guard; }
-    bool gearDrawn() const { return state_ == kDrawing && drawn_ && drawn_ < kDialKey; }
+    bool gearDrawn() const { return state_ == kDrawing && drawn_ > 0 && drawn_ < kDialKey; }
     bool dialDrawn() const { return state_ == kDrawing && drawn_ >= kDialKey; }
 
     void step(const World& w, long long now) {
@@ -880,18 +889,36 @@ private:
     // so nothing of the gear stays beside the arrow. Without confirmation where the cluster takes that, as the bar:
     // nbt_cluster takes confirmed drawings for the iDrive navigation
     void drawGear(long long now) {
+        drawInArrow(gearShapes(gear_), gear_, confirmed_, now);
+    }
+    void drawInArrow(const std::vector<Shape>& shapes, int key, bool ack, long long now) {
         const uint16_t k = term_.kombi();
-        const std::vector<Shape> shapes = gearShapes(gear_);
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);   // no line, BMW's white
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
-            send(swap(k, from, to, confirmed_), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], ack), now);
+            send(swap(k, from, to, ack), now);
         }
         send(clear(k, kF15.drawA), now);
         if (!drawn_) send(visible(k, kF15.drawB, true), now);   // at once, not with the next refresh
-        drawn_ = gear_; redraw_ = false;
+        drawn_ = key; redraw_ = false;
+    }
+    void drawLeft(long long now) {
+        leftAcks_ = term_.shapeAcks(); leftErrors_ = term_.shapeErrors(); leftMs_ = now;
+        drawInArrow(leftShapes(), kLeftKey, true, now);
+        char line[160];
+        snprintf(line, sizeof line, "area test 4: 4 at x %d, then 5, 6 and 7 each %d further left, sent into 04 and 05",
+                 int(kLeftFirst), int(kLeftStep));
+        log_.line(line);
+    }
+    void sumLeft(long long now) {
+        if (leftMs_ < 0 || now - leftMs_ < kTestSumMs) return;
+        leftMs_ = -1;
+        char line[100];
+        snprintf(line, sizeof line, "area test 4: %u shapes confirmed, %u refused", term_.shapeAcks() - leftAcks_,
+                 term_.shapeErrors() - leftErrors_);
+        log_.line(line);
     }
     // design C, the same way: first what is seen, then the other area. The colour and "no line" stay with an area over a
     // clear (nbt_cluster sends them when they change), so they go out with the first drawing only
@@ -917,6 +944,7 @@ private:
     }
     // the drawing wanted now: 0 none, a gear's letter (B), or the dial with its segments and gear (C)
     int wanted() {
+        if (left_) return kLeftKey;
         if (o_.gear == 'B') return gear_;
         if (o_.gear != 'C') return 0;
         if (redraw_) errorsBefore_ = term_.shapeErrors();       // those were for the other form
@@ -935,7 +963,9 @@ private:
         const bool dial = o_.gear == 'C';
         bool& refused = dial ? dialRefused_ : gearRefused_;
         DrawGuard* const guard = dial ? dialGuard_ : gearGuard_;
-        if (refused || now - shownAt_ < kGearAfterMs || term_.othersDrewOnceSince(now - kNoticeMs)) return false;
+        if (now - shownAt_ < kGearAfterMs || term_.othersDrewOnceSince(now - kNoticeMs)) return false;
+        if (left_) return true;                     // its tick does not outlive a restart: no guard
+        if (refused) return false;
         if (!guard || guard->open()) return true;
         refused = true;
         log_.line(dial ? "draw guard: dial-attempt could not be written, no rpm dial until the HUD rpm is switched on again"
@@ -1039,9 +1069,10 @@ private:
         const bool dial = want >= kDialKey;
         const bool ready = !dial || dialMs_ < 0 || now - dialMs_ >= kDialEveryMs;
         if ((want != drawn_ || redraw_) && ready && (!want || mayDrawGear(now))) {
-            if (dial) drawDial(want, now); else if (want) drawGear(now); else eraseGear(now);
+            if (dial) drawDial(want, now); else if (want == kLeftKey) drawLeft(now); else if (want) drawGear(now); else eraseGear(now);
             any = true;
         }
+        sumLeft(now);
         hideBar(drawn_ >= kDialKey, now);
         if (any) lastDraw_ = now;
     }
@@ -1074,7 +1105,7 @@ private:
     long long lastGet_;
     long long drawingSince_, navMs_, quietSince_;   // navMs_: the phone last guided (-1: not lately)
     bool routeText_;                                // "Route start" stands on the street line
-    enum { kDialKey = 0x10000 };
+    enum { kDialKey = 0x10000, kLeftKey = -1 };
     int drawn_;                                     // what stands in the arrow's place (wanted()), 0 nothing
     int gearSeen_;
     char gear_;
@@ -1090,6 +1121,9 @@ private:
     bool confirmed_, redraw_;                       // chooseForm()
     struct Test { bool on, asked, drawn, summed; long long ms; };
     Test test_[kTestAreas];                         // HUD settings > Area test
+    bool left_;                                     // its fourth
+    long long leftMs_;                              // when it was drawn; -1 once its answers are counted
+    unsigned leftAcks_, leftErrors_;                // the counts before it
 };
 
 }

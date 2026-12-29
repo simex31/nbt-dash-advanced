@@ -30,8 +30,8 @@ OPT = dict(settings=53, settings_event=9053,
            gear_a=841, gear_b=842, gear_c=843, bar_ack=844, gear_a_tick=680, gear_b_tick=681, gear_c_tick=682,
            bar_ack_tick=683, gear_none=845, gear_none_tick=684,
            bar_rpm=52, bar_rpm_event=9052, bar_rpm_pick=851, bar_rpm_tick=685,
-           areas=54, areas_event=9054, area_count=3, area_pick=861, area_tick=620, area_line=625, area_lines=2)
-AREAS = ("1: wide area (15, 16)", "2: lane row (0A, 0B)", "3: second arrow (08, 09)")   # as area_test.hpp
+           areas=54, areas_event=9054, area_count=4, area_pick=861, area_tick=620, area_line=625, area_lines=2)
+AREAS = ("1: wide area (15, 16)", "2: lane row (0A, 0B)", "3: second arrow (08, 09)", "4 to 7: left of the arrow")   # as area_test.hpp
 BAR_RPM = (6000, 7000, 8000)   # as bar_rpm.hpp
 FIRST_TEXT = 3   # 1 and 2: the app's name (build.py)
 

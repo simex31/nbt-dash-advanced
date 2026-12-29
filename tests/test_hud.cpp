@@ -764,6 +764,30 @@ void areaTest() {
             CHECK(out.v[out.last(0x204, hud::testArea(i).a)].data[2] == 0);
         }
     }
+    static const char designs[] = {0, 'B', 'C'};                       // the fourth: left of the arrow's area
+    for (int d = 0; d < 3; ++d) for (int refuse = 0; refuse < 2; ++refuse) {
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = designs[d];
+        hud::App a(o, out, log); long long t = 0; size_t seen = 0;
+        int left = 0;
+        for (; t < 20000; t += 20) {
+            if (t == 6000) { CHECK(a.gearDrawn() == (designs[d] == 'B') && a.dialDrawn() == (designs[d] == 'C')); a.setLeftTest(true); }
+            if (t == 12000) { CHECK(!a.gearDrawn() && !a.dialDrawn()); a.setLeftTest(false); }
+            if (t % 100 == 0) a.take(rpm(2000), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                const hud::Out& c = out.v[seen];
+                const bool below = c.fkt == 0x21D && c.data[6] == 0xFF;
+                if (below) { ++left; CHECK(c.op == hud::kOpStartResultAck && t >= 6000 && t < 12000); }
+                if (c.op == hud::kOpStartResultAck)
+                    a.take(answer(c, below && refuse ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
+            }
+        }
+        CHECK(left == 2 * 4);                                          // 5 and 7 of one shape, 6 of two; both areas
+        CHECK(a.state() == hud::App::kDrawing && a.terminal().foreign() == 0);
+        CHECK(a.gearDrawn() == (designs[d] == 'B') && a.dialDrawn() == (designs[d] == 'C'));
+        CHECK(log.has(refuse ? "shapes confirmed, 8 refused" : "shapes confirmed, 0 refused"));
+        if (!designs[d]) CHECK(out.last(0x220, 0x05) > out.last(0x21D, 0x05));
+    }
     for (int i = 0; i < hud::kTestAreas; ++i)                          // a low row, a tiny area: still inside
         for (int h = 16; h <= 200; h += 23) {
             const std::vector<hud::Shape> s = hud::testShapes(i, 40, h);

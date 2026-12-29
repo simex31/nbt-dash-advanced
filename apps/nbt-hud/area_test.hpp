@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// HUD settings > Area test: where the colour HUD's other drawing areas stand in the windscreen. Each ticked one gets a
+// HUD settings > Area test: where the colour HUD's other drawing areas stand in the windscreen, and how far left the
+// arrow's own one can be drawn into. Each ticked one gets a
 // frame along its edges and its number at the left, in the middle and at the right, so a photo shows the place and what is
 // cut off. For a parked car; the ticks are RAM files the page removes at every start of iDrive.
 #ifndef APPS_NBT_HUD_AREA_TEST_HPP
@@ -21,6 +22,19 @@ inline const TestArea& testArea(int i) {
 inline int testOf(unsigned area) {
     for (int i = 0; i < kTestAreas; ++i) if (area == testArea(i).a || area == testArea(i).b) return i;
     return -1;
+}
+
+// the fourth test: how far left of its 0 the arrow's own area (04/05) can be drawn into, x as a signed number. 4 stands
+// inside, 5, 6 and 7 each kLeftStep further left: the digits seen say where it ends. 0 is about where "rpm" ends in the
+// HUD (photos of the F15, 2026-12-28)
+enum { kLeftTest = kTestAreas, kLeftDigits = 4, kLeftFirst = 10, kLeftStep = 70 };
+inline std::vector<Shape> leftShapes() {
+    std::vector<Shape> all;
+    for (int i = 0; i < kLeftDigits; ++i) {
+        const std::vector<Shape> digit = gearShapes(char('4' + i), kLeftFirst - i * kLeftStep);
+        all.insert(all.end(), digit.begin(), digit.end());
+    }
+    return all;
 }
 
 inline Shape testBox(int x0, int y0, int x1, int y1) {

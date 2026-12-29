@@ -42,7 +42,8 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
 - **Area test**: for a parked car, to find out where the HUD's other drawing areas are. Each ticked one shows its number
-  and a frame along its edges, while the engine speed is shown. The log has the size and the refusals of each. Untick
+  and a frame along its edges, while the engine speed is shown. The fourth draws 4 in the arrow's area and 5, 6 and 7
+  further and further left of it, in place of the drawn gear. The log has the size and the refusals of each. Untick
   them before a route; a restart of iDrive unticks them too.
 
 ![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)

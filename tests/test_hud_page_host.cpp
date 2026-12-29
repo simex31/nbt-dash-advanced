@@ -250,11 +250,11 @@ int main() {
     bmw::pressAction(Ids::bar_ack);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
-    // HUD settings > Area test: three checkboxes, each a file of its own
+    // HUD settings > Area test: four checkboxes, each a file of its own
     bmw::shown(Ids::areas); runSide();
     assert(strstr(bmw::model_texts[Ids::area_line], "Parked") && strlen(bmw::model_texts[Ids::area_line + 1]) <= 46);
-    static const char* const areas[] = {"area1", "area2", "area3"};
-    for (unsigned i = 0; i < 3; ++i) {
+    static const char* const areas[] = {"area1", "area2", "area3", "area4"};
+    for (unsigned i = 0; i < 4; ++i) {
         assert(bmw::model_bools[Ids::area_tick + i] == 0 && access(areas[i], F_OK) != 0);
         bmw::pressAction(Ids::area_pick + i); runSide();
         assert(bmw::model_bools[Ids::area_tick + i] == 1 && access(areas[i], F_OK) == 0);

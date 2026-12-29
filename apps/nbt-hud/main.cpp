@@ -385,6 +385,7 @@ int main(int argc, char** argv) {
             app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
             static const char* const areas[hud::kTestAreas] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3"};
             for (int i = 0; i < hud::kTestAreas; ++i) app.setTest(i, exists(areas[i]));
+            app.setLeftTest(exists(RAM3_NBTHUD_AREA "4"));
             const char design = firstChar(NBTHUD_GEAR);
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
             std::string full;

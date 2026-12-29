@@ -21,7 +21,7 @@
 #define RAM3_NBTHUD_LAUNCHED "/fs/ram3/nbthud-launched"   // the service was started in this boot
 #define RAM3_NBTHUD_PAGE_LOG "/fs/ram3/nbthud-page.log"
 #define RAM3_NBTHUD_GEAR "/fs/ram3/nbthud-gear"          // iDrive's driving.gear, written by the plugin at each change
-#define RAM3_NBTHUD_AREA "/fs/ram3/nbthud-area"          // and 1, 2 or 3: ticked in HUD settings > Area test
+#define RAM3_NBTHUD_AREA "/fs/ram3/nbthud-area"          // and 1, 2, 3 or 4: ticked in HUD settings > Area test
 #define RAM3_NBTHUD_LOG "/fs/ram3/nbthud.log"
 #define RAM3_NBTHUD_OUT "/fs/ram3/nbthud.out"             // the service's stdout and stderr, cut at 256 KB on each start
 #define RAM3_NBTHUD_STATUS "/fs/ram3/nbthud-status"
