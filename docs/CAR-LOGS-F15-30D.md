@@ -1,7 +1,8 @@
 # What the first car's logs show
 
 One car: a 2014 X5 30d (F15) with the original NBT, N57 diesel, ZF 8-speed automatic, xDrive, 6WA cluster and colour
-HUD. The logs are from a development version before the first public release. No value here has been compared with ISTA.
+HUD. The logs are from a development version before the first public release, except for the last section, which is from
+release 0.5.3. No value here has been compared with ISTA.
 
 - **Proven**: in the logs or a photo of this car, with only one explanation.
 - **Likely**: fits the logs, but another explanation is possible.
@@ -95,8 +96,8 @@ driving.keyPosition         {"keyPosition":{"running":1,"starting":0,"accessory"
 Slow values repeat on their own rhythm: inside temperature about every 5 s, outside temperature and fuel every 5 or
 10 s, battery about every 30 s.
 
-`driving.gear`: 1 is N, 2 is R, 3 is P, and 5 to 9 are the gears 1 to 5. That 10 to 12 are the gears 6 to 8 follows from
-those and was not seen.
+`driving.gear`: 1 is N, 2 is R, 3 is P, and 5 to 10 are the gears 1 to 6 (10 seen on 2026-12-30). That 11 and 12 are the
+gears 7 and 8 follows from those and was not seen.
 
 ## MOST and the HUD
 
@@ -120,3 +121,45 @@ for a confirmation.
 
 A reader keeps the lock for about 10 s after its page closes (proven). Switching between diagnostic apps therefore
 fails at first, and works after 7 to 13 s. That is normal: retry, and do not report a fault.
+
+## Release 0.5.3 on 2026-12-30: NBT HUD
+
+One run of 35 minutes, parked at first and then driven. "Seen" is what the driver reported.
+
+| What | Evidence |
+|---|---|
+| MOST server interface 4.3 | attached |
+| 23985 commands sent, no send failed, no message lost | status and log |
+| Gear A: the gear on the line above, the rpm whole below it | seen |
+| Gear B and gear C show as intended | seen; both guards "proven" |
+| Without confirmation the cluster refused the first shape; with confirmation all went on | log |
+| `driving.gear` 5 to 10 are the gears 1 to 6. 11 and 12 did not come: the drive was not fast enough for gears 7 and 8 | log |
+| `05/00` 228 carries the same gear number as `driving.gear` (one byte, 5 to 10 seen) | navigation log |
+| Nobody else drew, so the handover to a phone's route is still open | `foreign=0` |
+
+The bar itself is refused without confirmation as well (`227`, error 04, 2026-12-28, 221.491 s). Gear A was chosen 14 s
+later and shown for 7 s in that state: text needs no such choice, but the bar beside it stood still then. Since 0.5.0 the
+service changes over by itself.
+
+**After a start.** nbt_hud starts 16 to 17 s after the head unit and then waited 20 s more. On 2026-12-27 the first drawing
+came at 36.2 s; since 0.4.0 it listens 3 s longer (about 40 s). The first engine speed comes 45 ms after the page's
+subscription (81.764 to 81.809 s on 2026-12-30), and the cluster confirmed the first commands within 0.25 s. Nothing in
+the logs needs the 20 s; 0.5.5 waits 5 s.
+
+`driving.gear` is told at changes only: subscribed at 81.764 s in P, the first value came at 114.197 s with the shift to D.
+At two starts on 2026-12-28 a value did come 4 s after the subscription, with the head unit still starting.
+
+**Area test**, parked, no route:
+
+| Test | Areas | Size answered | Commands | Seen |
+|---|---|---|---|---|
+| 1 | 15, 16 | 286 x 150 | 26 confirmed | nothing |
+| 2 | 0A, 0B | 0 x 0 | 22 confirmed | nothing |
+| 3 | 08, 09 | 0 x 0 | 24 confirmed | two large 3s, on the right; three were sent, the third was likely cut off |
+| 4 | 04, 05 | not asked | 12 shapes confirmed | one large 4, where test 3 stood; 5, 6 and 7, sent further left, not seen |
+
+A confirmation therefore says nothing about whether something is seen. What follows from it is in
+[FINDINGS.md](FINDINGS.md#the-head-up-display).
+
+**Navigation log**, 15 minutes: 162 functions, none left out, no speed limit found. See
+[The map's speed limit](FINDINGS.md#the-maps-speed-limit).

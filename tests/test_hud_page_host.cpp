@@ -11,6 +11,8 @@
 #define NBTHUD_PAGE_NAV "nav"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
+#define NBTHUD_PAGE_CONFIRM_MS 10
+#define NBTHUD_PAGE_GEAR_ASK_MS 10
 #define NBTHUD_PAGE_HOME "."
 #include "platform/wrapper-page/test_hmi_host.hpp"
 #include <string>
@@ -108,8 +110,13 @@ int main() {
     // on: the gear, asked for once without the page being shown, goes to the service's file at each change. The engine
     // speed is asked for too, so that the car sends it on MOST
     write("draw", "1\n");
+    bmw::expected = 2;
     runSide();
     unlink("draw");
+    // the gear that stands is asked for until it is known: iDrive tells changes only
+    assert(bmw::properties[0].gets == 1);
+    runSide();
+    assert(bmw::properties[0].gets == 2 && !bmw::properties[1].gets);
     assert(bmw::subscriptions == 2 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
     assert(!strcmp(bmw::properties[1].name, "engine.RPMSpeed") && bmw::properties[1].interval_ms == 500);
     static const unsigned short speed[] = {'{','"','R','P','M','S','p','e','e','d','"',':','7','8','0','}',0};
@@ -117,7 +124,14 @@ int main() {
     static const unsigned short third[] = {'{','"','g','e','a','r','"',':','7','}',0};
     static const unsigned short sixth[] = {'{','"','g','e','a','r','"',':','1','0','}',0};
     static const unsigned short error[] = {'{','}',0};
-    gearIs(third, "7\n"); gearIs(sixth, "10\n"); gearIs(error, "0\n");
+    gearIs(error, "0\n");                        // not known yet: asked again
+    runSide();
+    assert(bmw::properties[0].gets == 3);
+    gearIs(third, "7\n");
+    runSide();                                   // the look that was on its way: known now, no more asking
+    for (unsigned i = 0; i < 25; ++i) usleep(2000);
+    assert(!side.load() && bmw::properties[0].gets == 3);
+    gearIs(sixth, "10\n"); gearIs(error, "0\n");
     simulated_ms = 4100;
     bmw::setFocus(true);
     tick(4);
@@ -210,7 +224,10 @@ int main() {
     bmw::shown(Ids::config);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
-    assert(strstr(bmw::model_texts[Ids::config_line], "does not move"));
+    assert(!strcmp(bmw::model_texts[Ids::config_line], HudScreen::confirmLines(hud::kConfirmOff)[0]));
+    assert(strstr(bmw::model_texts[Ids::config_line + 1], "does not move"));
+    for (int confirm = 0; confirm < 3; ++confirm) for (unsigned i = 0; i < unsigned(Ids::config_lines); ++i)
+        assert(HudScreen::confirmLines(confirm)[i][0] && strlen(HudScreen::confirmLines(confirm)[i]) <= 46);
     assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
     static const struct { unsigned action; char name; } gears[] = {{Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}};
     char design[4];
@@ -252,6 +269,39 @@ int main() {
     bmw::pressAction(Ids::bar_ack);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
+    // the service changed over by itself: ticked with Config still open, and pressing it changes nothing
+    write("status.txt", "code=3 confirm=0 state=drawing why=drawing up_s=50\n");
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
+    write("status.txt", "code=3 confirm=2 state=drawing why=drawing up_s=52\n");
+    runSide();                                   // the look that comes by itself
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) != 0);
+    assert(strstr(bmw::model_texts[Ids::config_line], "On by itself"));
+    bmw::pressAction(Ids::bar_ack); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) != 0);
+    write("status.txt", "code=3 confirm=0 state=drawing why=drawing up_s=1\n");   // the next start: open again
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
+    bmw::pressAction(Ids::bar_ack); runSide();
+    assert(strstr(bmw::model_texts[Ids::config_line], "as chosen") && access("bar-ack", F_OK) == 0);
+    bmw::pressAction(Ids::bar_ack); runSide();
+    assert(access("bar-ack", F_OK) != 0);
+    for (int looks = 0; looks < 20; ++looks) {   // the looks end by themselves
+        usleep(30000);
+        if (bmw::Runnable* task = side.exchange(0)) { task->run(); assert(looks < 10); }
+    }
+    // a service that stopped, or whose line stands still, needs nothing: the choice is the user's again
+    write("status.txt", "code=10 confirm=2 state=stopped up_s=60\n");
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
+    write("status.txt", "code=3 confirm=2 state=drawing why=drawing up_s=62\n");
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 1);
+    for (int looks = 0; looks < 20; ++looks) {
+        usleep(30000);
+        if (bmw::Runnable* task = side.exchange(0)) task->run();
+    }
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
     // HUD settings > Area test: four checkboxes, each a file of its own
     bmw::shown(Ids::areas); runSide();
     assert(strstr(bmw::model_texts[Ids::area_line], "Parked") && strlen(bmw::model_texts[Ids::area_line + 1]) <= 46);

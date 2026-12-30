@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // HUD settings > Area test: where the colour HUD's other drawing areas stand in the windscreen, and how far left the
-// arrow's own one can be drawn into. Each ticked one gets a
-// frame along its edges and its number at the left, in the middle and at the right, so a photo shows the place and what is
+// arrow's own one can be drawn into. The first gets a picture (picture.hpp), as it shows no shapes; the others a frame
+// along their edges and their number at the left, in the middle and at the right, so a photo shows the place and what is
 // cut off. For a parked car; the ticks are RAM files the page removes at every start of iDrive.
+// What an F15 showed on 2026-12-30: docs/CAR-LOGS-F15-30D.md.
 #ifndef APPS_NBT_HUD_AREA_TEST_HPP
 #define APPS_NBT_HUD_AREA_TEST_HPP
 
@@ -10,15 +11,16 @@
 
 namespace hud {
 
-// pairs of areas, as nbt_cluster knows them (kF15Hud): 15/16 answered 286 x 150 on two cars, what BMW uses it for is not
-// known; 0A/0B the lane row; 08/09 the guiding arrow's, with a black background. The last two's sizes are a guess: the
-// cluster is asked first, and its answer counts
+// pairs of areas, as nbt_cluster knows them (kF15Hud): 15/16 BMW's pictures of junctions, 286 x 150 on three cars; 0A/0B
+// the lane row; 08/09 the guiding arrow's, with a black background. The last two's sizes are a guess: the F15 answers
+// 0 x 0 for them
 struct TestArea { unsigned a, b; int w, h; };
 enum { kTestAreas = 3 };
 inline const TestArea& testArea(int i) {
     static const TestArea areas[kTestAreas] = {{0x15, 0x16, 286, 150}, {0x0A, 0x0B, 207, 152}, {0x08, 0x09, 207, 152}};
     return areas[i];
 }
+inline bool testTakesPicture(int i) { return testArea(i).a == 0x15; }
 inline int testOf(unsigned area) {
     for (int i = 0; i < kTestAreas; ++i) if (area == testArea(i).a || area == testArea(i).b) return i;
     return -1;

@@ -387,9 +387,10 @@ void barForms() {
     idle(a, t, t + 400, 812, up(), &out);
     b = out.last(0x227, hud::kF15.bar);
     CHECK(out.count(hud::kTerminal, 0x227) == bars + 1 && out.v[b].op == hud::kOpStartResultAck && out.v[b].data == bytes);
+    CHECK(a.confirm() == hud::kConfirmChosen && a.status(t).find(" confirm=1 ") != std::string::npos);
     a.setBarAck(false);
     idle(a, t, t + 400, 812, up(), &out);
-    CHECK(out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStart);
+    CHECK(out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStart && a.confirm() == hud::kConfirmOff);
     // a cluster that confirms it although not asked is not somebody else drawing
     for (int i = 0; i < 20; ++i) {
         idle(a, t, t + 200, 1000 + i * 60, up(), &out);
@@ -470,6 +471,7 @@ void gears() {
                 a.take(m, t + 5);
             }
         }
+        CHECK(a.confirm() == hud::kConfirmNeeded && a.status(t).find(" confirm=2 ") != std::string::npos);
         CHECK(refused == 1 && log.has("with confirmation from now on") && a.state() == hud::App::kDrawing);
         CHECK(a.terminal().foreign() == 0 && out.v[out.last(0x227, hud::kF15.bar)].op == hud::kOpStartResultAck);
         CHECK(design == 0 ? barShown(out) : design == 1 ? a.gearDrawn() : a.dialDrawn() && !barShown(out));
@@ -762,6 +764,74 @@ void navLog() {
     CHECK(log.v.size() - before < 320 + 40 + 12);
 }
 
+// the longer messages, as 52/00 27B and CD/01 20F: a limit beside a place on the move and a street name is found, the
+// name is not shown in any coding, and another length is another form
+void navLogLong() {
+    Lines log;
+    static hud::NavLogOf<Lines> n(log);
+    n.set(true, 0);
+    static const char* const streets[] = {"Hauptstr", "Gartenst", "Amselweg", "Ringzeil"};
+    const int limits[] = {50, 70, 130, 100};
+    for (long long t = 0; t < 40000; t += 100) {
+        const int at = int(t / 10000);
+        char a[49] = {0}, b[45] = {0};
+        for (int i = 0; i < 8; ++i) a[i] = char((t / 100 * (37 + 2 * i) + 11 * i + 150) & 0xFF);          // on the move
+        a[8] = char(limits[at]);
+        for (int i = 9; i < 12; ++i) a[i] = char((t / 100 * (41 + 2 * i)) & 0xFF);
+        memcpy(a + 14, streets[at], 8);
+        for (int i = 0; i < 8; ++i) b[2 * i] = streets[at][i];                                      // UTF-16
+        memcpy(b + 20, at % 2 ? "M\xC3\xBCnd" : "K\xC3\xB6ln", 5);
+        memcpy(b + 28, at % 2 ? "D\xFCrn" : "K\xF6ln", 4);                                           // Latin-1
+        b[40] = char(limits[at]);
+        n.take(heard(0x52, 0x27B, a, 31), t);
+        n.take(heard(0xCD, 0x20F, b, sizeof b), t);
+        if (t % 1000 == 0) n.take(heard(0xCD, 0x20F, b, 20), t);
+        n.take(heard(0x52, 0x243, a, 49), t);                                                       // too long: only heard
+        n.step(t);
+    }
+    CHECK(log.has("52/00 27B op C heard: from 3002 to 0101, 31 bytes") && !log.has("31 bytes:"));
+    CHECK(log.has("27B op C byte 8: 50 -> 70") && log.has("27B op C byte 8: 70 -> 130") && log.has("27B op C byte 8: 130 -> 100"));
+    CHECK(log.has("CD/00 20F op C byte 40: 50 -> 70") && log.has("CD/00 20F op C byte 40: 130 -> 100"));
+    CHECK(log.has("20F op C heard: from 3002 to 0101, 45 bytes") && log.has("20F op C heard: from 3002 to 0101, 20 bytes"));
+    CHECK(log.has("243 op C heard") && !log.has("243 op C byte"));
+    for (int i = 14; i < 22; ++i) { char part[32]; snprintf(part, sizeof part, "27B op C byte %d:", i); CHECK(!log.has(part)); }
+    for (int i = 0; i < 32; ++i) { char part[32]; snprintf(part, sizeof part, "20F op C byte %d:", i); CHECK(!log.has(part)); }
+    // a text of ever other lengths: eight are followed, the rest share one line and leave room for the others
+    const size_t lines = log.v.size();
+    char name[49]; memset(name, 'a', sizeof name);
+    for (int round = 0; round < 2; ++round) for (int len = 13; len <= 48; ++len) n.take(heard(0x52, 0x300, name, len), 41000);
+    CHECK(log.v.size() == lines + 9 && log.has("21 bytes (many lengths: no more of them)"));
+    n.step(61000);
+    CHECK(log.has("; clock "));
+}
+
+// pictures (picture.hpp): unpacked again they are what was drawn, and the test's fits below the 6 KB
+void pictures() {
+    hud::Picture noise(37, 11);
+    for (size_t i = 0; i < noise.px.size(); ++i) noise.px[i] = i < 150 ? 0xFF000000u + unsigned(i) * 77 : (i / 9 % 3) * 0x01020304u;
+    const hud::Picture all[] = {noise, hud::testPicture(286, 150), hud::testPicture(180, 60), hud::testPicture(16, 16), hud::Picture(127, 2)};
+    for (size_t n = 0; n < sizeof all / sizeof all[0]; ++n) {
+        const std::vector<uint8_t> d = hud::packPicture(all[n]);
+        std::vector<uint32_t> px;
+        size_t at = 0;
+        CHECK(d.size() % 8 == 0 && d.back() == 0);
+        while (at < d.size() && d[at]) {
+            const unsigned count = d[at] & 0x7F, runs = d[at] & 0x80;
+            ++at;
+            for (unsigned k = 0; k < (runs ? 1 : count); ++k, at += 4) {
+                CHECK(at + 4 <= d.size());
+                if (at + 4 > d.size()) return;
+                const uint32_t c = uint32_t(d[at]) << 24 | uint32_t(d[at + 3]) << 16 | uint32_t(d[at + 2]) << 8 | d[at + 1];
+                px.insert(px.end(), runs ? count : 1, c);
+            }
+        }
+        CHECK(px == all[n].px && d.size() - at >= 1 && d.size() - at <= 8);
+    }
+    const size_t bytes = hud::packPicture(hud::testPicture(286, 150)).size();
+    printf("area test 1's picture: %u bytes\n", unsigned(bytes));
+    CHECK(bytes <= size_t(hud::kPictureMax));
+}
+
 // HUD settings > Area test: number and frame into both areas of a pair, inside the size the cluster gives; its refusals
 // leave the rpm alone; nothing of it stays
 void areaTest() {
@@ -771,10 +841,12 @@ void areaTest() {
         hud::App a(o, out, log); long long t = 0; size_t seen = 0;
         const hud::TestArea& area = hud::testArea(i);
         const int width = kind ? area.w : 180, height = kind ? area.h : 60;
-        size_t polygons = 0;
-        for (; t < 20000; t += 20) {
+        const bool drawsPicture = hud::testTakesPicture(i);
+        const uint16_t drawnWith = drawsPicture ? 0xC05 : 0x21D;
+        size_t polygons = 0, sent = 0;
+        for (; t < 22000; t += 20) {
             if (t == 3000) a.setTest(i, true);
-            if (t == 12000) a.setTest(i, false);
+            if (t == 14000) a.setTest(i, false);     // a picture is counted 8 s after it, and that is up to 1.7 s after the tick
             if (t % 100 == 0) a.take(rpm(1000 + int(t / 20)), t);
             a.step(w, t);
             for (; seen < out.v.size(); ++seen) {
@@ -786,7 +858,17 @@ void areaTest() {
                     for (size_t p = 6; p + 3 < c.data.size(); p += 4)
                         CHECK(((c.data[p] << 8) | c.data[p + 1]) < width && ((c.data[p + 2] << 8) | c.data[p + 3]) < height);
                 }
-                if (c.fkt == 0xC04) {
+                if (c.fkt == 0xC05) {
+                    ++sent;
+                    CHECK(ours && drawsPicture && c.op == hud::kOpStartResultAck && c.tx == 0);
+                    static const uint8_t head[] = {0, 0, 0, 0, 1, 1, 1, 1};             // at 0, 0; part 1 of 1
+                    CHECK(c.data.size() > 10 && !memcmp(&c.data[2], head, sizeof head));
+                    CHECK(std::vector<uint8_t>(c.data.begin() + 10, c.data.end()) == hud::packPicture(hud::testPicture(width, height)));
+                    hud::In m = answer(c);
+                    if (kind == 2) { m.op = hud::kOpErrorAck; m.data.clear(); hud::put16(m.data, 0x0C01); }   // names no area
+                    else { m.data.push_back(c.data[9]); m.data.push_back(1); }
+                    a.take(m, t + 5);
+                } else if (c.fkt == 0xC04) {
                     if (kind == 1) continue;
                     hud::In m = answer(c);
                     if (kind == 2) m.op = hud::kOpErrorAck;
@@ -795,14 +877,16 @@ void areaTest() {
                 } else a.take(answer(c, kind == 2 && ours && c.fkt != 0x204 ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
             }
             if (t == 11000) {
-                CHECK(polygons >= 2 * 5 && polygons % 2 == 0);
-                CHECK(out.last(0x204, area.a) > out.last(0x21D, area.a) && out.v[out.last(0x204, area.b)].data[2] == 1);
+                CHECK(drawsPicture ? sent == 2 && !polygons : polygons >= 2 * 5 && polygons % 2 == 0 && !sent);
+                CHECK(out.last(0x204, area.a) > out.last(drawnWith, area.a) && out.v[out.last(0x204, area.b)].data[2] == 1);
             }
         }
         CHECK(a.state() == hud::App::kDrawing && a.gearDrawn() && a.terminal().foreign() == 0 && a.terminal().errors() == 0);
         CHECK(log.has("ticked") && log.has("commands confirmed") && log.has(kind ? "a guess, no size heard" : "180 x 60 (the cluster's size)"));
-        CHECK(log.has(" refused 21D") == (kind == 2));
-        CHECK(out.last(0x220, area.a) > out.last(0x21D, area.a) && out.last(0x220, area.b) > out.last(0x21D, area.b));
+        CHECK(log.has(" refused 21D") == (kind == 2 && !drawsPicture));
+        CHECK(log.has("for area 15 refused, error 9: 0C 01") == (kind == 2 && drawsPicture));
+        CHECK(log.has("for area 16 confirmed after") == (kind != 2 && drawsPicture));
+        CHECK(out.last(0x220, area.a) > out.last(drawnWith, area.a) && out.last(0x220, area.b) > out.last(drawnWith, area.b));
         CHECK(out.v[out.last(0x204, area.a)].data[2] == (area.a == 0x0A ? 1 : 0));
     }
     {   // all three at once on the car's bus, then a stop: the queue has room, and the areas are emptied
@@ -819,10 +903,22 @@ void areaTest() {
         printf("three area tests: at most %u waiting\n", out.most);
         CHECK(out.most < 100 && a.state() == hud::App::kStopped);
         for (int i = 0; i < hud::kTestAreas; ++i) {
-            CHECK(out.last(0x21D, hud::testArea(i).a) >= 0 && out.last(0x21D, hud::testArea(i).b) >= 0);
-            CHECK(out.last(0x220, hud::testArea(i).a) > out.last(0x21D, hud::testArea(i).a));
+            const uint16_t with = hud::testTakesPicture(i) ? 0xC05 : 0x21D;
+            CHECK(out.last(with, hud::testArea(i).a) >= 0 && out.last(with, hud::testArea(i).b) >= 0);
+            CHECK(out.last(0x220, hud::testArea(i).a) > out.last(with, hud::testArea(i).a));
             CHECK(out.v[out.last(0x204, hud::testArea(i).a)].data[2] == 0);
         }
+    }
+    {   // unticked and ticked again at once: hidden for 3 s before it is shown again (it could stay dark)
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setTest(0, true); idle(a, t, 5000, 812, w, &out);
+        a.setTest(0, false); idle(a, t, 5400, 812, w, &out);
+        a.setTest(0, true);
+        const size_t before = out.count(hud::kTerminal, 0xC05);
+        idle(a, t, 8000, 812, w, &out);
+        CHECK(before == 2 && out.count(hud::kTerminal, 0xC05) == 2 && out.v[out.last(0x204, 0x15)].data[2] == 0);
+        idle(a, t, 11000, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0xC05) == 4 && out.v[out.last(0x204, 0x15)].data[2] == 1);
     }
     static const char designs[] = {0, 'B', 'C'};                       // the fourth: left of the arrow's area
     for (int d = 0; d < 3; ++d) for (int refuse = 0; refuse < 2; ++refuse) {
@@ -914,6 +1010,16 @@ void othersDraw() {
         a.take(rpm(900 + i * 50), t + 100); a.step(up(), t + 100);
     }
     CHECK(a.state() == hud::App::kDrawing);
+    // pictures count too: iDrive's of a junction, or nbt-aacp's speed limit sign. One or two alone do not
+    a.take(foreign(0xC05, 0x15), t); a.take(foreign(0xC05, 0x16), t + 10);
+    idle(a, t, t + 4000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
+    a.take(foreign(0xC05, 0x15), t); a.take(foreign(0x20E, 0x16), t + 10);
+    a.take(foreign(0xC05, 0x16), t + 20); a.take(foreign(0x20E, 0x15), t + 30);
+    t += 40; a.step(up(), t);
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "someone else draws");
+    idle(a, t, t + 21000, 812, up(), &out);
+    CHECK(a.state() == hud::App::kDrawing);
     // a single stray foreign result changes nothing
     a.take(foreign(0x21D, 0x04), t);
     idle(a, t, t + 500, 812, up(), &out);
@@ -933,14 +1039,64 @@ void refused() {
     }
     CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "the cluster refuses our commands");
     CHECK(log.has("cluster refused our"));
-    const size_t quiet = out.v.size();
-    for (; t < 10000; t += 20) { if (t % 100 == 0) a.take(rpm(812), t); a.step(up(), t); }
+    size_t quiet = out.v.size();
+    for (; t < 4000; t += 20) { if (t % 100 == 0) a.take(rpm(812), t); a.step(up(), t); }
     CHECK(out.v.size() == quiet);
+    // nothing was ever confirmed, so the cluster may not be ready yet: tried again three times, 5 s apart, then no more
+    for (; t < 40000; t += 20) {
+        if (t % 100 == 0) a.take(rpm(812), t);
+        a.step(up(), t);
+        for (; answered < out.v.size(); ++answered) a.take(answer(out.v[answered], hud::kOpErrorAck), t + 5);
+        if (t == 25000) quiet = out.v.size();
+    }
+    CHECK(log.has("tried again (3 of 3)") && out.v.size() == quiet && a.code() == hud::kCodeRefused);
     // switched off and on again: one more try, which works once the cluster takes the commands
     a.setDraw(false); idle(a, t, t + 1000, 812, up(), &out);
     CHECK(out.v.size() == quiet && a.state() == hud::App::kListening);
     a.setDraw(true); idle(a, t, t + 2000, 812, up(), &out);
     CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeDrawing && out.v.size() > quiet);
+}
+
+// right after the car's start the cluster is not ready: it refuses, or says nothing, and then it is there
+void clusterWakesLate() {
+    {
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        long long t = 0;
+        size_t answered = 0;
+        for (; t < 3000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(812), t);
+            a.step(up(), t);
+            for (; answered < out.v.size(); ++answered) a.take(answer(out.v[answered], hud::kOpErrorAck), t + 5);
+        }
+        CHECK(a.code() == hud::kCodeRefused);
+        idle(a, t, 8000, 812, up(), &out);           // without a switch off and on
+        CHECK(a.code() == hud::kCodeDrawing && log.has("tried again (1 of 3)") && !log.has("(2 of 3)"));
+        // confirmed once: from now on a refusal stands
+        answered = out.v.size();
+        const long long until = t + 12000;
+        for (int i = 0; t < until; t += 20, ++i) {
+            if (t % 100 == 0) a.take(rpm(800 + i), t);
+            a.step(up(), t);
+            for (; answered < out.v.size(); ++answered) a.take(answer(out.v[answered], hud::kOpErrorAck), t + 5);
+        }
+        CHECK(a.code() == hud::kCodeRefused && !log.has("(2 of 3)"));
+    }
+    {
+        Lines log; Sent out;
+        hud::App a(drawing(), out, log);
+        a.setGear('A');
+        hud::World w = up(); w.gear = 3;
+        long long t = 0;
+        idle(a, t, 4000, 812, w);                    // everything up to here may be lost
+        const size_t before = out.v.size();
+        idle(a, t, 8000, 812, w, &out);
+        CHECK(out.last(0x210, hud::kF15.unit) > int(before) && out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.last(0x210, hud::kF15.street) > int(before) && out.street() == "P");
+        const size_t units = out.count(hud::kTerminal, 0x210);
+        idle(a, t, 8400, 812, w, &out);
+        CHECK(a.code() == hud::kCodeDrawing && out.count(hud::kTerminal, 0x210) <= units + 2);   // said once, not over and over
+    }
 }
 
 void staleAndDown() {
@@ -1201,8 +1357,11 @@ int main() {
     slowBus();
     areaTest();
     navLog();
+    navLogLong();
+    pictures();
     othersDraw();
     refused();
+    clusterWakesLate();
     staleAndDown();
     stops();
     guidanceActive();

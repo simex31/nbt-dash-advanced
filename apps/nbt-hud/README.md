@@ -38,16 +38,18 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 **HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
 - **Config**: the gear display (No gear, the default, or Gear A, B or C) and **Bar with confirmation**, only for a HUD
-  whose bar does not move.
+  whose bar does not move. It shows what is in use now: when the cluster takes the bar only so, it is ticked by itself.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
-- **Area test**: for a parked car, to find out where the HUD's other drawing areas are. Each ticked one shows its number
-  and a frame along its edges, while the engine speed is shown. The fourth draws 4 in the arrow's area and 5, 6 and 7
+- **Area test**: for a parked car, to find out where the HUD's other drawing areas are, while the engine speed is shown.
+  The first sends a picture: yellow corners, three white 1s, and below them blocks in red, white, yellow, green and blue
+  that begin at the area's left edge. The second and third show their number and a frame. The fourth draws 4 in the arrow's area and 5, 6 and 7
   further and further left of it, in place of the drawn gear. The log has the size and the refusals of each. Untick
   them before a route; a restart of iDrive unticks them too.
 - **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
   listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
-  three bytes only those that could be a speed limit or a code, never text, so no street names. `save-logs` fetches it.
+  three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left
+  out. While driving, let a passenger note the time and the new limit at each change of the sign. `save-logs` fetches it.
   A restart of iDrive unticks it.
 
 ![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)
@@ -84,11 +86,16 @@ is on.
 
 **Confirmation.** Without "Bar with confirmation" the bar and the drawn gear go out as commands without an answer, so
 that a phone's arrows are not held up. An F15's cluster refused that form (error 04). The service then sends them with
-confirmation until the next start, whatever the checkbox says.
+confirmation until the next start; the checkbox is then ticked and cannot be unticked, and the lines below it say why.
+Texts, so gear A and the rpm's number too, always go out with a confirmation: nbt_cluster does not count those as drawing.
 
 **Drawing.** The rpm goes into the fields BMW's navigation uses: distance (0x10), its unit (0x0D) and the distance bar
 (0x13). The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
 in case a Check Control message hid them.
+
+**After the car's start** the service waits 5 s from its own start (about 17 s after the head unit's on the F15), then
+listens for 3 s and draws once it hears the engine speed. When the cluster refuses everything before it ever confirmed a
+command, it is tried again three times, 5 s apart. The page asks iDrive for the current gear until it knows one, for up to 8 minutes.
 
 **Off.** The service opens its MOST connection when the HUD rpm is first switched on. Switched off again, it hides its
 fields and drops every message unread; the connection itself goes with the next restart. After each switch on it listens
@@ -99,7 +106,7 @@ for 3 s before it draws, to see whether somebody else does.
 - the phone guides, and for 5 s after it
 - iDrive's navigation or a phone app draws into the HUD, and for 20 s after its last drawing
 - iDrive restarts, or the engine speed is older than 1 s
-- the cluster refused 5 commands in a row; then until the HUD rpm is switched off and on again, or the next start
+- the cluster refused 5 commands in a row; once it had confirmed any, until the HUD rpm is switched off and on again, or the next start
 
 When a route starts, its fields are hidden after 3 s, and only if nobody else drew into them.
 
@@ -143,7 +150,9 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 - The drawn gear and the dial can only stand right of the rpm: the arrow's drawing area does not reach further left.
 - When a route starts, the last rpm can stand still for up to 3 s.
 - Gear B and C stand where the arrow does. Whether something of them stays beside a route's first arrow was not tried.
-- Gears 7 and 8 follow from the pattern of the lower ones and were not seen yet.
+- Gears 7 and 8 follow from the pattern of the lower ones and were not seen yet: no drive so far was fast enough.
+- Shapes cannot be drawn further left than the arrow's area. A picture may be: see
+  [the findings](../../docs/FINDINGS.md#the-head-up-display).
 
 ## Build
 
@@ -154,6 +163,7 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 | `hud.hpp`, `dial.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
 | `draw_guard.hpp` | the draw guard |
 | `area_test.hpp` | what HUD settings > Area test draws |
+| `picture.hpp` | a picture in the cluster's format, and the one Area test 1 sends |
 | `nav_log.hpp` | what HUD settings > Navigation log writes down |
 | `main.cpp` | the service on the head unit: MOST client, threads, files and log |
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |

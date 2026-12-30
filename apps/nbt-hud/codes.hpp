@@ -8,5 +8,7 @@ enum Code {
     kCodeNotRunning = 0, kCodeStarting, kCodeListening, kCodeDrawing, kCodePhone, kCodeOthers, kCodeNoRpm,
     kCodeRpmStale, kCodeRefused, kCodeNoLink, kCodeStopped, kCodeHmiDown, kCodeNoAnswer, kCodeCount
 };
+// the bar's and the drawn gear's confirmation, as confirm=N in the same line, for HUD settings > Config
+enum Confirm { kConfirmOff = 0, kConfirmChosen, kConfirmNeeded };   // needed: the cluster refused them without it
 }
 #endif

@@ -6,13 +6,15 @@
 // driving.gear on to the service and keeps iDrive subscribed to the engine speed, which the service hears on MOST.
 //
 // Resource rules, as NBT Dash's page (apps/nbt-dash/page/dash.hpp): no heap, the status line opened, read (at most
-// 255 bytes) and closed in one go every 500 ms and only while the page is shown, a switch file written only on a
-// press of its button or checkbox. The page does not start or stop the service: the plugin's entry starts it once per boot.
+// 255 bytes) and closed in one go every 500 ms and only while the page is shown (Config reads it when opened or
+// pressed and for 6 s after), a switch file written only on a press of its button or checkbox. The page does not
+// start or stop the service: the plugin's entry starts it once per boot.
 #ifndef APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
 #define APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
 
 #include "apps/nbt-hud/bar_rpm.hpp"
 #include "apps/nbt-hud/codes.hpp"
+#include "apps/nbt-hud/gear.hpp"
 #include "apps/nbt-hud/page/plan.hpp"
 #include "apps/nbt-hud/ram_files.h"
 #include "platform/idrive/option_pages.hpp"
@@ -35,6 +37,8 @@
 #define NBTHUD_PAGE_NAV RAM3_NBTHUD_NAV
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
 #define NBTHUD_PAGE_GEAR_AFTER_MS 5000
+#define NBTHUD_PAGE_CONFIRM_MS 1000
+#define NBTHUD_PAGE_GEAR_ASK_MS 2000
 #endif
 #ifndef NBTHUD_PAGE_HOME
 #define NBTHUD_PAGE_HOME NBTHUD_HOME
@@ -47,7 +51,7 @@ public:
     enum { read_every_ms = 500, stale_ms = 6000 };
 
     HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), dirty_(true), options_(run, this),
-                  gearClock_(gearDue, this), gear_(-1), gearAsked_(false) { last_[0] = 0; }
+                  gearClock_(gearDue, this), confirmClock_(confirmDue, this), confirmLooks_(0), confirmSame_(0), gear_(-1), gearAsked_(false), gearAsks_(0) { last_[0] = 0; confirmLast_[0] = 0; }
 
     // HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
     // dispatcher (platform/idrive/option_pages.hpp)
@@ -74,7 +78,7 @@ public:
         unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
-    void detach() { gearClock_.close(); options_.close(); }
+    void detach() { gearClock_.close(); confirmClock_.close(); options_.close(); }
     const page_runtime::OptionPages& options() const { return options_; }
 
     // no pictures: the page's rows are iDrive's own, filled by the job kMain
@@ -143,11 +147,21 @@ public:
         return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 
+    // the two lines below Config's checkboxes; iDrive cuts a line after about 46 characters
+    static const char* const* confirmLines(int confirm) {
+        static const char* const lines[][hud_page::OptionIds::config_lines] = {
+            {"Off. Comes on by itself if the HUD needs it.", "Tick it only if the bar does not move."},
+            {"On, as chosen here. Phone arrows can be late.", "Unticked, it comes on by itself if needed."},
+            {"On by itself: this HUD takes the bar only so.", "Phone arrows can then come 20 s late."}};
+        return lines[confirm >= 0 && confirm <= hud::kConfirmNeeded ? confirm : 0];
+    }
+
     int code() const { return code_; }
     bool on() const { return on_; }
 
 private:
-    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kSubscribe, kBarRpm,
+    enum { kConfirmLooks = 6, kGearQuickAsks = 15, kGearAsks = 60 };
+    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kConfirmAgain, kSubscribe, kGearAsk, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
                kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count,
                kNav = kAreaPickEnd, kNavPick };
@@ -178,14 +192,19 @@ private:
     char last_[256];
     bool dirty_;               // the rows must be written again; only the dispatcher uses it, as code_
     page_runtime::OptionPages options_;
-    page_runtime::Wakeup gearClock_;
-    int gear_;                 // the last driving.gear; only iDrive's delivery uses it
-    bool gearAsked_;
+    page_runtime::Wakeup gearClock_, confirmClock_;
+    // only the dispatcher uses these: looks at the confirmation still to come, and how many found the same status line
+    unsigned confirmLooks_, confirmSame_;
+    char confirmLast_[256];
+    volatile int gear_;        // the last driving.gear, written by iDrive's delivery only
+    bool gearAsked_;           // subscribed; written on the dispatcher, before gearClock_ is armed again
+    unsigned gearAsks_;
 
     // only once the HUD rpm is on: until then nothing is asked of iDrive, and the draw file is looked at every 5 s
     static void gearDue(void* owner, unsigned) {
         HudScreen& s = *static_cast<HudScreen*>(owner);
-        if (access(NBTHUD_PAGE_DRAW, F_OK) == 0) s.options_.ask(kSubscribe);
+        if (s.gearAsked_) s.options_.ask(kGearAsk);
+        else if (access(NBTHUD_PAGE_DRAW, F_OK) == 0) s.options_.ask(kSubscribe);
         else s.gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
 
@@ -204,6 +223,18 @@ private:
         const bmw::CdsDelegate ignored = {this, rpmChanged};
         page.cdsAddPropertyChangedEventHandler(speed, 500, ignored);
         note("CDS engine.RPMSpeed subscribed");
+        askGear(page);
+    }
+    // iDrive tells changes only: a P that stood before the subscription came first with the next gear (F15, 2026-12-30: 32 s
+    // later). So it is asked for, a read-only Get as the dashboard's, until a gear is known: every 2 s, after 15 times
+    // every 10 s, at most 60 times (8 minutes)
+    void askGear(bmw::PluginApp& page) {
+        if (hud::gearLetter(gear_) || gearAsks_ >= unsigned(kGearAsks)) return;
+        if (!gearAsks_++) note("CDS driving.gear asked for");
+        bmw::BasicString<char> name("driving.gear");
+        const bmw::CdsDelegate handler = {this, gearAnswered};
+        page.cdsGetPropertyAsync(name, handler);
+        gearClock_.arm(NBTHUD_PAGE_GEAR_ASK_MS * (gearAsks_ < unsigned(kGearQuickAsks) ? 1 : 5), 0);
     }
     // the service reads the engine speed itself, ten times a second
     static bool rpmChanged(void*, const bmw::BasicString<unsigned short>&) { return true; }
@@ -226,15 +257,21 @@ private:
         return true;
     }
 
+    // the answer to askGear; a late one, perhaps without a gear, must not replace what a change told meanwhile
+    static bool gearAnswered(void* object, const bmw::BasicString<unsigned short>& value) {
+        return hud::gearLetter(static_cast<HudScreen*>(object)->gear_) ? true : gearChanged(object, value);
+    }
+
     static void run(void* owner, unsigned job) {
         bmw::PluginApp& page = *static_cast<HudScreen*>(owner)->options_.page();
         if (job == unsigned(kMain)) static_cast<HudScreen*>(owner)->rows(page);
         else if (job == unsigned(kAbout)) about(page);
         else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
+        else if (job == unsigned(kGearAsk)) static_cast<HudScreen*>(owner)->askGear(page);
         else if (job >= unsigned(kNav)) nav(page, job);
         else if (job >= unsigned(kAreas)) areas(page, job);
         else if (job >= unsigned(kBarRpm)) barRpm(page, job);
-        else config(page, job);
+        else static_cast<HudScreen*>(owner)->config(page, job);
     }
 
     // the page's own rows; what iDrive did not take is written again at the next look at the status line
@@ -245,9 +282,11 @@ private:
     }
 
     // HUD settings > Config. The service reads the files twice a second: no restart needed
-    static void config(bmw::PluginApp& page, unsigned job) {
+    void config(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
-        if (job == unsigned(kBarAck)) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
+        if (job == unsigned(kConfirmAgain)) { ++confirmSame_; confirmation(page); return; }
+        // pressed while the cluster takes nothing else: it stays on, and the choice as it was
+        if (job == unsigned(kBarAck) && !confirmNeeded()) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
         // always one of No gear, A, B and C ticked, as Bar max rpm: pressing the ticked one keeps it. No gear is no file
         if (job == unsigned(kGearNone)) unlink(NBTHUD_PAGE_GEAR);
         if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC)) {
@@ -260,13 +299,31 @@ private:
         page.updateModel(Ids::gear_a_tick, design == 'A');
         page.updateModel(Ids::gear_b_tick, design == 'B');
         page.updateModel(Ids::gear_c_tick, design == 'C');
-        page.updateModel(Ids::bar_ack_tick, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
-        // iDrive cuts a line after about 46 characters
-        static const char* const lines[hud_page::OptionIds::config_lines] = {
-            "Confirmation: only if the bar does not move,",
-            "CarPlay arrows can then come 20 s late."};
-        for (unsigned i = 0; i < unsigned(hud_page::OptionIds::config_lines); ++i)
-            page.updateModel(hud_page::OptionIds::config_line + i, lines[i]);
+        confirmLooks_ = kConfirmLooks;
+        confirmation(page);
+    }
+    // the checkbox shows what the service does now, not only what was chosen: it changes to "with confirmation" by itself
+    // when the cluster refuses the bar or a shape without it. That takes it up to some seconds after a press here (the bar
+    // unticked, another gear), and no tick of the page comes while Config is open: so it is looked at again a few times
+    void confirmation(bmw::PluginApp& page) {
+        typedef hud_page::OptionIds Ids;
+        const bool needed = confirmNeeded(), chosen = access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0;
+        page.updateModel(Ids::bar_ack_tick, needed || chosen);
+        const char* const* const lines = confirmLines(needed ? hud::kConfirmNeeded : chosen ? hud::kConfirmChosen : hud::kConfirmOff);
+        for (unsigned i = 0; i < unsigned(Ids::config_lines); ++i) page.updateModel(Ids::config_line + i, lines[i]);
+        if (confirmLooks_) { --confirmLooks_; confirmClock_.arm(NBTHUD_PAGE_CONFIRM_MS, 0); }
+    }
+    static void confirmDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kConfirmAgain); }
+    // the service's word for it (codes.hpp), read afresh: code_ stands still while Config is open. A stopped service's line
+    // says nothing, nor does one that 4 looks a second apart found unchanged (the service writes a new one every 2 s)
+    bool confirmNeeded() {
+        char text[256];
+        if (!page_runtime::first_line(NBTHUD_PAGE_STATUS, text, sizeof text) || strncmp(text, "code=", 5)) return false;
+        if (strcmp(text, confirmLast_)) { memcpy(confirmLast_, text, sizeof confirmLast_); confirmSame_ = 0; }
+        const int code = atoi(text + 5);
+        if (code == hud::kCodeNotRunning || code == hud::kCodeStopped || confirmSame_ >= 4) return false;
+        const char* const at = strstr(text, " confirm=");
+        return at && atoi(at + 9) == hud::kConfirmNeeded;
     }
 
     // HUD settings > Bar max rpm: always one of them ticked. Ticking another takes its place; pressing the ticked one

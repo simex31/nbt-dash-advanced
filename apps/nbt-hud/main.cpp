@@ -2,7 +2,7 @@
 // nbt_hud: engine rpm in the F15's head-up display (apps/nbt-hud/README.md).
 //
 //   nbt_hud --service        as the installed app starts it: the plugin (libNbtHud.so) starts it once per boot, after
-//                            its startup guard let the plugin load. It waits 20 s for iDrive to settle, reads more
+//                            its startup guard let the plugin load. It waits 5 s, iDrive's start first, reads more
 //                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's checkbox),
 //                            and runs until iDrive goes away, the app is switched off or a stop below
 //   nbt_hud [--draw] [--guidance-active] [--get-rpm] [--max-rpm N] [--minutes N]
@@ -57,7 +57,7 @@ const char* const kStatusFile = RAM3_NBTHUD_STATUS;
 const char* const kDisabled = NBTHUD_HOME "/disabled";
 const char* const kArmed = NBTHUD_HOME "/armed";
 const long long kSettleMs = 3000;          // after a switch on: as long as a burst of somebody else's drawings takes to show
-const long long kServiceDelayMs = 20000;   // iDrive's start goes first (a plugin's create() that took 20 s stalled it)
+const long long kServiceDelayMs = 5000;    // iDrive's start goes first; as long as the page waits before it asks for the engine speed
 // the phone's guidance: nbt-aacp (nbt_cluster reads the same file) and BimmerConnect Lite
 const char* const kNavState[] = {"/fs/ram3/nbt-aa-native/nav.state", "/fs/ram3/bcl-native/nav.state"};
 const char* const kHmiDown[] = {"/fs/ram3/bcl-hmi-down", "/fs/ram3/nbt-aa-hmi-down"};
@@ -387,7 +387,7 @@ int main(int argc, char** argv) {
     static hud::In batch[kRing];
     bool opened = false, listening = false;
     long long settled = 0;             // when a switch on has listened long enough to draw
-    int shownCode = -1;
+    int shownCode = -1, shownConfirm = -1;
     for (;;) {
         const long long now = nowMs();
         if (service && (lastFiles < 0 || now - lastFiles >= 500)) app.setDraw(exists(NBTHUD_DRAW));
@@ -473,9 +473,9 @@ int main(int argc, char** argv) {
             log.line("draw guard: 2 minutes of the drawn gear, proven for this install");
         if (service && dialGuard.tick(app.dialDrawn(), now))
             log.line("draw guard: 2 minutes of the rpm dial, proven for this install");
-        if (lastStatus < 0 || now - lastStatus >= 2000 || app.code() != shownCode) {   // the page shows a change at once
+        if (lastStatus < 0 || now - lastStatus >= 2000 || app.code() != shownCode || app.confirm() != shownConfirm) {   // the page shows a change at once
             lastStatus = now;
-            shownCode = app.code();
+            shownCode = app.code(); shownConfirm = app.confirm();
             char extra[96];
             snprintf(extra, sizeof extra, " up_s=%lld dropped=%u send_failed=%u", (now - start) / 1000, dropped, failed);
             writeStatus(app.status(now) + extra);

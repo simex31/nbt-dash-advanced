@@ -11,7 +11,7 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 
 | Finding | Tag | What the apps do |
 |---|---|---|
-| The original NBT's server is `MOSTSubSystemIntel.DSYSMOSTServer` interface 4.4 (NBT Evo: 4.5) | CAR | 4.3 is asked for: a server takes clients of its own major version up to its own minor (nbt-aacp; not yet seen on this project's car) |
+| The original NBT's server is `MOSTSubSystemIntel.DSYSMOSTServer` interface 4.4 (NBT Evo: 4.5) | CAR | 4.3 is asked for: a server takes clients of its own major version up to its own minor (nbt-aacp; seen on this project's F15 too, 2026-12-30) |
 | On one 2013 F31, 4.4 never attaches; 4.0 to 4.3 do | CAR | 4.3 is asked for; if NBT Dash's registration is never answered, its next start tries the next lower version, tested |
 | The tunnel's MOST address changes with every iDrive start | CAR | the registry is read on every attach (`core/route.hpp`), tested |
 | Address 0, FFFF or two addresses for the tunnel | CODE | the tunnel is not used, tested |
@@ -50,6 +50,72 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 | Without REMOTE_HMI coded, iDrive loads no plugin page | CAR | the installer says so |
 | Coding TERMINAL_UI left a black screen on several cars | CLAIM | the installer says to leave it as it is |
 
+## The head-up display
+
+For the colour HUD of a 6WA-full. "F15" is this project's test car, seen on 2026-12-30 with release 0.5.3 (the details are
+in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2015 F10 with the original NBT
+([nbt-aacp PR 462](https://github.com/valinet/nbt-aacp/pull/462), read on 2026-12-30). "HUD-Plus" is LeongKY's
+[field guide](https://github.com/LeongKY/HUD-Plus/blob/HEAD/docs/F15-Wide-HUD-Field-Guide.md) for an F15 with an NBT **Evo**.
+
+**Areas**
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| The areas 15 and 16 are 286 x 150. They confirm shapes and show none | CAR: F15; HUD-Plus the same | area test 1 sends a picture, tested; not yet seen in a car |
+| Pictures do show in 15 and 16, next to BMW's street, distance and arrow | CAR: PR 462 | the only way found to draw left of the arrow's area; to be tried on the F15 |
+| 15 and 16 begin about 88 px left of the arrow's area and about 36 px above it, and end 34 px too high for the speed's own row | measured on PR 462's drawing | none yet |
+| A picture there covers BMW's distance bar; the lower left corner of the area looks cut off | CAR: PR 462's text and photo | none yet: the bar is part of the rpm display |
+| 0A and 0B answer 0 x 0, confirm shapes and show none as tested. nbt_cluster's lane row does show there on an F10 | CAR: F15, PR 462 | not used; the reason is not known |
+| 08 and 09 answer 0 x 0 and show shapes in the arrow's place, on the right | CAR: F15 | not used: nothing gained over 04 and 05 |
+| Nothing drawn left of 0 in 04 and 05 is seen | CAR: F15 | gear B and the dial stand right of the rpm |
+| `C06` is refused, `215` is confirmed and moves nothing, a picture's start position is ignored | CAR: PR 462 | none of them is sent |
+
+**Pictures (`C05`)**
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| "Part 1 of 0" in the header shows nothing on a 6WA; it has to be part 1 of 1 | CAR: PR 462, HUD-Plus | sent so, tested |
+| Over about 6 KB on transmission type 0 the cluster answers error `0C`. nbt-aacp uses type 1 for more, BMW's junctions type 3 | CAR: nbt-aacp (6WB), HUD-Plus | the test picture is 3.4 KB, tested; none over 5.8 KB is sent |
+| 1.4 KB took 250 to 420 ms, 5.7 KB 830 ms on type 0; an NBT Evo took a new picture every 90 ms at best | CAR: nbt-aacp (6WB), HUD-Plus | area test 1 logs the time of each picture's answer |
+| A picture's error names no area | CAR: nbt-aacp | matched with the oldest picture that waits for its answer, tested |
+| HUD-Plus showed its picture with a swap of the frames 1 and 3 | CAR: HUD-Plus | not done: it may hide the texts. The next thing to try should area test 1 stay empty |
+
+**Colours**
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| With the headlights on the HUD turns nearly every shape colour orange, `04`, the one used here, too | CAR: PR 462 | shapes stay in `04` |
+| Of the 256 shape colours `07` stays white, `03` and `08` dark red, `09` and `0A` dark | CAR: PR 462 | for a red zone or the like, should one come |
+| A picture's red and white stayed red and white with the headlights on | CAR: PR 462 | area test 1 has five colours, to see it on the F15 |
+| In the cluster itself the numbers give other colours, and none stays white or red at night | CAR: PR 462 | nothing is drawn there |
+
+**Care**
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| An area switched off and straight on again can stay dark | CAR: PR 462 | a test ticked again waits 3 s, tested |
+| The HUD froze twice, still confirming everything, after areas were added to BMW's layers (`22B`). A restart of the head unit ended the first one | CAR: PR 462 | `22B` is never sent |
+| The F15's cluster takes shapes only with a confirmation (error 04 otherwise) | CAR: F15 | it changes over by itself, seen working |
+| nbt_cluster and NBT HUD each take the other's confirmed drawing for iDrive's navigation and keep away for 20 s | CODE | a phone's route is seen from its state file. PR 462's sign without a route ("Always") is not: open |
+| Pictures of others were not counted as drawing | CODE | `C05` counts, four drawings within 3 s as before, tested |
+
+**After the car's start**
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| iDrive tells `driving.gear` only when it changes: subscribed in P, the first value came 32 s later with the shift to D | CAR: F15 | the page asks for the current gear until it knows one, up to 60 times, tested; the answer is not yet seen in a car |
+| The engine speed comes 45 ms after the page's subscription, and the cluster confirms within 0.25 s, 36 s after the head unit's start | CAR: F15 | the service waits 5 s instead of 20 s, about 25 s after the head unit's start; not yet seen in a car |
+| Whether the cluster takes commands that early is not known | open | refused before anything was confirmed: tried again 3 times. A late first answer: the label and the gear are sent again, tested |
+
+## The map's speed limit
+
+Looked for with the navigation log on the F15, 2026-12-30, 15 minutes, nothing lost.
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| No byte that looks like a limit in the car's block `05/00`, nor in the navigation's messages of up to 12 bytes | CAR | the log still follows both |
+| The navigation's device also sends `52/00` 243 (13 bytes) and 27B (31), and `CD/01` 200, 201, 202, 203, 20B and 20F (5 to 45 bytes) | CAR | 0.5.3 logged only their length; now followed up to 48 bytes, text left out, tested |
+
 ## The head unit's system
 
 | Finding | Tag | What the apps do |
@@ -73,5 +139,10 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 2. Do the N57's DPF values and its regeneration state match ISTA?
 3. Does a BMW diesel answer the standard DPF PIDs 7A, 7C and 8B, the second sources?
 4. Is a USB stick mounted early enough for the kill file to work at boot?
+5. Does area test 1's picture show on the F15, how far left, in which colours, and does the rpm stay beside it?
+6. Is the map's speed limit in `52/00` 243 or 27B, or in `CD/01`?
+7. Do the numbers 11 and 12 stand for the gears 7 and 8? No drive was fast enough yet.
+8. After a start, does the rpm come at about 25 s, and does P show without a shift?
+9. Does a phone's route take over the HUD at once? Nobody else drew on the drive of 2026-12-30.
 
 What the first test car answered is in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md).

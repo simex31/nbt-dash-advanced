@@ -3,6 +3,24 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.5 - 2026-12-30
+
+Gear A, B and C of 0.5.0 were seen in an F15 on 2026-12-30, each as intended.
+
+### NBT HUD
+
+- Area test 1 sends a coloured picture in place of shapes: the F15's cluster accepted the shapes there and showed none
+- Pictures drawn by others count as somebody else drawing in the HUD, as shapes, bars and arrows already did
+- The navigation log follows the navigation's longer messages (up to 48 bytes) and its second block, where the map's speed
+  limit may be. Text such as street names still stays out. Its summary line has the clock's time
+- Config: "Bar with confirmation" shows what is in use now. It is ticked by itself when the cluster takes the bar and the
+  drawn gear only so, as the F15's does, and the lines below it say whether it was chosen or came by itself
+- After the car's start the rpm comes about 15 s sooner: the service waits 5 s for iDrive's start instead of 20 s. When the
+  cluster is not ready by then, it is tried again by itself
+- The gear shows in P too, before the first shift: the page asks iDrive for the gear that stands, for up to
+  8 minutes
+- What the first drive with 0.5.3 showed is in the documentation
+
 ## 0.5.4 - 2026-12-30
 
 ### NBT Dash

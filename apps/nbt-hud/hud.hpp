@@ -30,6 +30,7 @@
 #include "apps/nbt-hud/dial.hpp"
 #include "apps/nbt-hud/draw_guard.hpp"
 #include "apps/nbt-hud/gear.hpp"
+#include "apps/nbt-hud/picture.hpp"
 
 namespace hud {
 
@@ -249,7 +250,7 @@ private:
 // ---- the HUD terminal: our commands, their answers, and everybody else's -------------------------------------------
 
 // Results of the cluster go to every client; ours are told apart by remembering what we sent (nbt_cluster.cpp onMsg).
-// Foreign drawing results (polygons, buffer swaps, the cursor, the bar, circles), four or more within 3 s, mean that
+// Foreign drawing results (polygons, buffer swaps, the cursor, the bar, circles, pictures), four or more within 3 s, mean that
 // the iDrive navigation or nbt_cluster draws: we keep away for 20 s after the last such burst.
 class Terminal {
 public:
@@ -261,7 +262,7 @@ public:
                                     // later one is somebody else's. The dial is drawn so often that ours would hide them
            kStartMatchMs = 500 };   // a bar sent as a Start gets no answer: a later one is somebody else's (answers take 223 ms)
 
-    Terminal() : kombi_(kKombiUsual), kombiSure_(false), next_(0), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
+    Terminal() : kombi_(kKombiUsual), kombiSure_(false), next_(0), matchedMs_(0), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
@@ -321,6 +322,18 @@ public:
             log.line(line);
             return;
         }
+        // a picture's error names no area (0C 01: too long for its channel; 06 04: its file type): the function has to do
+        if (m.fkt == kAddPicture && (m.op == kOpErrorAck || m.op == kOpError)) {
+            const Pending* const p = waitingPicture(now);
+            if (!p) return;
+            const int i = testOf(p->inst1);
+            char line[120];
+            snprintf(line, sizeof line, "area test %d: the picture for area %02X refused, error %X: %02X %02X %02X", i + 1, p->inst1, m.op,
+                     byteAt(m, 0), byteAt(m, 1), byteAt(m, 2));
+            log.line(line);
+            if (i >= 0) ++testErrors_[i];
+            return;
+        }
         const int test = ofTest(m);
         if (m.op == kOpErrorAck && test >= 0) {          // says nothing about the rpm's fields
             if (!match(m, now, true) || ++testErrors_[test] > 12) return;
@@ -350,6 +363,12 @@ public:
             if (test >= 0) {
                 ++testAcks_[test];
                 if (m.fkt == kImageGetSize) heardSize(m, log);
+                if (m.fkt == kAddPicture) {
+                    char line[96];
+                    snprintf(line, sizeof line, "area test %d: the picture for area %02X confirmed after %lld ms", test + 1, byteAt(m, 1),
+                             now - matchedMs_);
+                    log.line(line);
+                }
                 return;
             }
             ++acks_; streak_ = 0; lastAckMs_ = now;
@@ -359,7 +378,8 @@ public:
                 log.line("the cluster confirms the bar although not asked: the arrows may still come 20 s late");
             return;
         }
-        const bool drawing = m.fkt == 0x21D || m.fkt == 0x20E || m.fkt == 0xC06 || m.fkt == 0x227 || m.fkt == 0xC09;
+        const bool drawing = m.fkt == 0x21D || m.fkt == 0x20E || m.fkt == 0xC06 || m.fkt == 0x227 || m.fkt == 0xC09 ||
+                             m.fkt == kAddPicture;
         if (!drawing) return;
         ++foreign_;
         drewBeforeMs_ = drewMs_; drewMs_ = now;
@@ -394,7 +414,7 @@ public:
     unsigned shapeAcks() const { return shapeAcks_; }       // and those it confirmed
     unsigned foreign() const { return foreign_; }
     // HUD settings > Area test (area_test.hpp)
-    enum { kImageGetSize = 0xC04 };
+    enum { kImageGetSize = 0xC04, kAddPicture = 0xC05 };
     unsigned testAcks(int i) const { return testAcks_[i]; }
     unsigned testErrors(int i) const { return testErrors_[i]; }
     void forgetTest(int i) { testAcks_[i] = testErrors_[i] = 0; }
@@ -443,6 +463,16 @@ private:
     long long matchMs(const Pending& p) const {
         return !p.start ? kMatchMs : barConfirmed_ >= unsigned(kConfirms) ? kStartLateMs : kStartMatchMs;
     }
+    // the oldest picture of ours without an answer, now answered; 0 when there is none
+    const Pending* waitingPicture(long long now) {
+        Pending* first = 0;
+        for (unsigned i = 0; i < kPend; ++i) {
+            Pending& p = pend_[i];
+            if (p.valid && !p.used && p.fkt == kAddPicture && now - p.ms < kMatchMs && (!first || p.ms < first->ms)) first = &p;
+        }
+        if (first) first->used = true;
+        return first;
+    }
     bool match(const In& m, long long now, bool error = false) {
         const bool silent = !error && isShape(m.fkt) && shapesConfirmed_ < unsigned(kConfirms) && firstShapeMs_ >= 0 &&
                             now - firstShapeMs_ >= kSilentMs;
@@ -450,7 +480,7 @@ private:
             Pending& p = pend_[i];
             if (!p.valid || p.used || p.fkt != m.fkt || now - p.ms >= matchMs(p) || (silent && p.start)) continue;
             if (m.data.size() >= 2 && (m.data[0] != p.inst0 || m.data[1] != p.inst1)) continue;
-            p.used = true;
+            p.used = true; matchedMs_ = p.ms;
             if (p.start && !error && isShape(m.fkt)) ++shapesConfirmed_;
             return true;
         }
@@ -461,6 +491,7 @@ private:
     bool kombiSure_;
     Pending pend_[kPend];
     unsigned next_;
+    long long matchedMs_;                // when the command of the last match() was sent
     long long yieldUntil_, lastForeign_, burstStart_;
     unsigned burstCount_, acks_, errors_, streak_, foreign_, sent_;
     long long lastAckMs_;
@@ -552,6 +583,13 @@ inline Out swap(uint16_t kombi, unsigned from, unsigned to, bool ack) {
     if (!ack) m.op = kOpStart;
     return m;
 }
+// a picture over the whole area; number: 1 to 200
+inline Out picture(uint16_t kombi, unsigned area, uint8_t number, const std::vector<uint8_t>& packed) {
+    std::vector<uint8_t> b; put16(b, area); put16(b, 0); put16(b, 0);
+    b.push_back(1); b.push_back(1); b.push_back(1); b.push_back(number);      // file type, part 1 of 1
+    b.insert(b.end(), packed.begin(), packed.end());
+    return terminal(kombi, Terminal::kAddPicture, b);
+}
 // how large an area is, asked as nbt_cluster does
 inline Out askSize(uint16_t kombi, unsigned area) { return style(kombi, Terminal::kImageGetSize, area, 1); }
 inline Out getEngineSpeed(uint16_t to) {
@@ -581,10 +619,14 @@ public:
            kAnswerMs = 5000,     // commands go out at least every 3 s while drawing (kRefreshMs)
            kNavHoldMs = 5000,    // the rpm comes back this long after the phone's route ended
            kQuietMs = 3000,      // a route began: nothing sent, the fields hidden only if nobody drew by then
+           kLateMs = 2000,       // a first answer that comes later than this: what was sent before may be lost
+           kAgainMs = 5000, kAgainMax = 3,   // refused before anything was ever confirmed: tried again, so often
            kDialEveryMs = 300,   // the dial, once what was sent before is out: about 11 commands of 15 ms
            kDialErrors = 2,      // so many refused shapes: the bar comes back
            kGearAfterMs = 1000,  // the gear is drawn this long after the fields were shown, not in the same burst
            kSizeMs = 1500,       // the area test waits so long for an area's size
+           kPictureSumMs = 8000, // a picture is slow: up to 830 ms for one on nbt-aacp's car
+           kRestMs = 3000,       // an area hidden and shown again at once can stay dark (nbt-aacp, PR 462)
            kTestSumMs = 3000,    // and counts the answers so long after its drawing
            kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
     // whether the cluster carries out what we send: a HUD it does not know may leave every command unanswered
@@ -597,8 +639,8 @@ public:
           drawn_(0), gearSeen_(0), gear_(0), shownAt_(-1), answer_(kAwaited),
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
-          confirmed_(false), redraw_(false), left_(false), leftMs_(-1), leftAcks_(0), leftErrors_(0) {
-        for (int i = 0; i < kTestAreas; ++i) { const Test none = {false, false, false, false, 0}; test_[i] = none; }
+          confirmed_(false), redraw_(false), again_(0), refusedMs_(-1), left_(false), leftMs_(-1), leftAcks_(0), leftErrors_(0) {
+        for (int i = 0; i < kTestAreas; ++i) { const Test none = {false, false, false, false, 0, -1}; test_[i] = none; }
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
                  o.draw ? "draw the rpm in the HUD" : "HUD rpm off (nothing is sent)",
@@ -621,6 +663,7 @@ public:
         if (!on) return;
         // switched on again is one more try: after a refusal nothing is sent, so nothing else could end it
         term_.forgetRefusals();
+        again_ = 0; refusedMs_ = -1;
         refused_ = gearRefused_ = dialRefused_ = false;
     }
     bool drawing() const { return o_.draw; }
@@ -691,6 +734,7 @@ public:
         }
         if (w.navActive) navMs_ = now;
         else if (navMs_ >= 0 && now - navMs_ >= kNavHoldMs) { navMs_ = -1; term_.forgetOthers(); }
+        tryAgain(now);
         const char* why = 0;
         bool phone = false, others = false;
         if (!w.linkUp) why = "no MOST link";
@@ -737,13 +781,16 @@ public:
     const VehicleFeed& feed() const { return feed_; }
     const Terminal& terminal() const { return term_; }
 
+    // how the bar and the shapes go out, for the page
+    Confirm confirm() const { return term_.startsRefused() ? kConfirmNeeded : o_.barAck ? kConfirmChosen : kConfirmOff; }
+
     // one line for /fs/ram3/nbthud-status
     std::string status(long long now) const {
         static const char* const names[] = {"off", "drawing", "aside", "stopped"};
         char b[256];
         const long long age = feed_.rpmMs() < 0 ? -1 : now - feed_.rpmMs();
-        snprintf(b, sizeof b, "code=%d state=%s why=%s rpm=%d rpm_age_ms=%lld rpm_msgs=%u kinds=%d kombi=%04X sent=%u acks=%u "
-                 "refused=%u foreign=%u", int(code()), names[state_], why_,
+        snprintf(b, sizeof b, "code=%d confirm=%d state=%s why=%s rpm=%d rpm_age_ms=%lld rpm_msgs=%u kinds=%d kombi=%04X sent=%u acks=%u "
+                 "refused=%u foreign=%u", int(code()), int(confirm()), names[state_], why_,
                  feed_.rpm(), age, feed_.rpmCount(), feed_.kinds(), term_.kombi(), term_.sentCount(), term_.acks(),
                  term_.errors(), term_.foreign());
         return b;
@@ -783,6 +830,23 @@ private:
         if (a == kNoAnswer) log_.line("the cluster has not answered our commands for 5 s: the HUD may show nothing");
         else if (a == kAnswered) log_.line("the cluster answers our commands");
         answer_ = a;
+        // the car just started and the cluster woke up after us: what the 3 s refresh does not repeat goes out once more
+        if (a == kAnswered && ack - shownAt_ > kLateMs) {
+            const uint16_t k = term_.kombi();
+            send(textUtf16(k, kF15.unit, "rpm"), now); send(textLatin1(k, kF15.unit, "rpm"), now);
+            if (guidanceOn_) send(guidance(k, true), now);
+            shownStreet_.clear(); redraw_ = drawn_ != 0; lastRefresh_ = now - kRefreshMs;
+        }
+    }
+    // refused 5 times in a row and never yet confirmed: right after the car's start the cluster may not be ready. Once it
+    // confirmed anything, or after the last try, a refusal stands until the HUD rpm is switched on again
+    void tryAgain(long long now) {
+        if (!term_.refused() || term_.lastAckMs() >= 0 || again_ >= int(kAgainMax)) return;
+        if (refusedMs_ < 0) { refusedMs_ = now; return; }
+        if (now - refusedMs_ < kAgainMs) return;
+        refusedMs_ = -1; ++again_;
+        term_.forgetRefusals();
+        char line[64]; snprintf(line, sizeof line, "refused so far: tried again (%d of %d)", again_, int(kAgainMax)); log_.line(line);
     }
     void send(const Out& m, long long now) {
         sink_.send(m);
@@ -821,9 +885,29 @@ private:
         const unsigned both[] = {t.a, t.b};
         for (int n = 0; n < 2; ++n)                 // those among kSubs stay visible, as before the test
             if (both[n] < 0x09 || both[n] > 0x0B) send(visible(term_.kombi(), both[n], false), now);
-        test_[i].asked = test_[i].drawn = false;
+        test_[i].asked = test_[i].drawn = false; test_[i].hiddenMs = now;
     }
     void eraseTests(long long now) { for (int i = 0; i < kTestAreas; ++i) if (test_[i].drawn) eraseTest(i, now); }
+    // the same picture into both areas of the pair, then both shown
+    void sendTestPicture(int i, int w, int h, bool known, long long now) {
+        const uint16_t k = term_.kombi();
+        const TestArea& t = testArea(i);
+        Test& s = test_[i];
+        s.drawn = true; s.summed = false; s.ms = now;
+        char line[160];
+        const std::vector<uint8_t> packed = w <= 400 && h <= 300 ? packPicture(testPicture(w, h)) : std::vector<uint8_t>();
+        if (packed.empty() || packed.size() > size_t(kPictureMax)) {
+            snprintf(line, sizeof line, "area test %d: no picture sent, %d x %d is too large for one", i + 1, w, h);
+            log_.line(line);
+            return;
+        }
+        send2(clear(k, t.a), clear(k, t.b), now);
+        send(picture(k, t.a, 1, packed), now); send(picture(k, t.b, 1, packed), now);
+        showTest(i, true, now);
+        snprintf(line, sizeof line, "area test %d: a picture of %d x %d (%s), %u bytes, sent into %02X and %02X", i + 1, w, h,
+                 known ? "the cluster's size" : "a guess, no size heard", unsigned(packed.size()), t.a, t.b);
+        log_.line(line);
+    }
     // one step of one test, with the send queue empty: the size asked, then the same drawing into both areas of the pair,
     // whichever of them is seen, then what the cluster said to it. True when something was sent
     bool testStep(long long now) {
@@ -838,6 +922,7 @@ private:
                 continue;
             }
             if (term_.othersDrewOnceSince(now - kNoticeMs)) continue;
+            if (!s.asked && s.hiddenMs >= 0 && now - s.hiddenMs < kRestMs) continue;
             if (!s.asked) {
                 term_.forgetTest(i);
                 send2(askSize(k, t.a), askSize(k, t.b), now);
@@ -848,6 +933,7 @@ private:
             const bool known = term_.testSize(i, w, h);
             if (!s.drawn) {
                 if (!known && now - s.ms < kSizeMs) continue;
+                if (testTakesPicture(i)) { sendTestPicture(i, w, h, known, now); return true; }
                 const std::vector<Shape> shapes = testShapes(i, w, h);
                 for (int half = 0; half < 2; ++half) {
                     const unsigned area = half ? t.b : t.a;
@@ -862,7 +948,7 @@ private:
                 log_.line(line);
                 return true;
             }
-            if (!s.summed && now - s.ms >= kTestSumMs) {
+            if (!s.summed && now - s.ms >= (testTakesPicture(i) ? kPictureSumMs : kTestSumMs)) {
                 s.summed = true;
                 snprintf(line, sizeof line, "area test %d: %u commands confirmed, %u refused", i + 1, term_.testAcks(i), term_.testErrors(i));
                 log_.line(line);
@@ -1119,7 +1205,9 @@ private:
     bool barHidden_;                                // BMW's bar is hidden: the dial stands there
     unsigned errorsBefore_;
     bool confirmed_, redraw_;                       // chooseForm()
-    struct Test { bool on, asked, drawn, summed; long long ms; };
+    int again_;                                     // tryAgain()
+    long long refusedMs_;
+    struct Test { bool on, asked, drawn, summed; long long ms, hiddenMs; };   // hiddenMs: last hidden, -1 never
     Test test_[kTestAreas];                         // HUD settings > Area test
     bool left_;                                     // its fourth
     long long leftMs_;                              // when it was drawn; -1 once its answers are counted
