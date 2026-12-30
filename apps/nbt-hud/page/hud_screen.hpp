@@ -15,6 +15,7 @@
 #include "apps/nbt-hud/bar_rpm.hpp"
 #include "apps/nbt-hud/codes.hpp"
 #include "apps/nbt-hud/gear.hpp"
+#include "apps/nbt-hud/sport.hpp"
 #include "apps/nbt-hud/page/plan.hpp"
 #include "apps/nbt-hud/ram_files.h"
 #include "platform/idrive/option_pages.hpp"
@@ -37,6 +38,7 @@
 #define NBTHUD_PAGE_AREA RAM3_NBTHUD_AREA
 #define NBTHUD_PAGE_NAV RAM3_NBTHUD_NAV
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
+#define NBTHUD_PAGE_MODE_NOW RAM3_NBTHUD_MODE
 #define NBTHUD_PAGE_GEAR_AFTER_MS 5000
 #define NBTHUD_PAGE_CONFIRM_MS 1000
 #define NBTHUD_PAGE_GEAR_ASK_MS 2000
@@ -52,7 +54,8 @@ public:
     enum { read_every_ms = 500, stale_ms = 6000 };
 
     HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), dirty_(true), options_(run, this),
-                  gearClock_(gearDue, this), confirmClock_(confirmDue, this), confirmLooks_(0), confirmSame_(0), gear_(-1), gearAsked_(false), gearAsks_(0) { last_[0] = 0; confirmLast_[0] = 0; }
+                  gearClock_(gearDue, this), confirmClock_(confirmDue, this), confirmLooks_(0), confirmSame_(0),
+                  gear_(-1), mode_(-1), gearAsked_(false), gearAsks_(0), modeAsks_(0) { last_[0] = 0; confirmLast_[0] = 0; }
 
     // HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
     // dispatcher (platform/idrive/option_pages.hpp)
@@ -64,6 +67,7 @@ public:
         options_.onAction(hud_page::OptionIds::gear_a, kGearA);
         options_.onAction(hud_page::OptionIds::gear_b, kGearB);
         options_.onAction(hud_page::OptionIds::gear_c, kGearC);
+        options_.onAction(hud_page::OptionIds::gear_d, kGearD);
         options_.onShown(hud_page::OptionIds::bar_rpm, kBarRpm);
         for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
             options_.onAction(hud_page::OptionIds::bar_rpm_pick + i, kBarRpmPick + i);
@@ -77,6 +81,7 @@ public:
         options_.onAction(hud_page::OptionIds::nav_pick, kNavPick);
         unlink(NBTHUD_PAGE_NAV);                 // and so does the log
         unlink(NBTHUD_PAGE_GEAR_NOW);            // from before iDrive's last restart
+        unlink(NBTHUD_PAGE_MODE_NOW);
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
     void detach() { gearClock_.close(); confirmClock_.close(); options_.close(); }
@@ -168,7 +173,7 @@ public:
 
 private:
     enum { kConfirmLooks = 6, kGearQuickAsks = 15, kGearAsks = 60 };
-    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kBarAck, kConfirmAgain, kSubscribe, kGearAsk, kBarRpm,
+    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kGearD, kBarAck, kConfirmAgain, kSubscribe, kGearAsk, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
                kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count,
                kNav = kAreaPickEnd, kNavPick };
@@ -204,8 +209,9 @@ private:
     unsigned confirmLooks_, confirmSame_;
     char confirmLast_[256];
     volatile int gear_;        // the last driving.gear, written by iDrive's delivery only
+    volatile int mode_;        // the last driving.mode, written by iDrive's delivery only
     bool gearAsked_;           // subscribed; written on the dispatcher, before gearClock_ is armed again
-    unsigned gearAsks_;
+    unsigned gearAsks_, modeAsks_;
 
     // only once the HUD rpm is on: until then nothing is asked of iDrive, and the draw file is looked at every 5 s
     static void gearDue(void* owner, unsigned) {
@@ -224,6 +230,10 @@ private:
         const bmw::CdsDelegate handler = {this, gearChanged};
         page.cdsAddPropertyChangedEventHandler(name, 0, handler);
         note("CDS driving.gear subscribed");
+        bmw::BasicString<char> mode("driving.mode");
+        const bmw::CdsDelegate modeHandler = {this, modeChanged};
+        page.cdsAddPropertyChangedEventHandler(mode, 0, modeHandler);
+        note("CDS driving.mode subscribed");
         // the car sends the engine speed on MOST only while somebody in iDrive wants it: without this the service heard
         // none until another page asked (F15, 2026-12-28)
         bmw::BasicString<char> speed("engine.RPMSpeed");
@@ -232,29 +242,45 @@ private:
         note("CDS engine.RPMSpeed subscribed");
         askGear(page);
     }
-    // iDrive tells changes only: a P that stood before the subscription came first with the next gear (F15, 2026-12-30: 32 s
-    // later). So it is asked for, a read-only Get as the dashboard's, until a gear is known: every 2 s, after 15 times
-    // every 10 s, at most 60 times (8 minutes)
+    // iDrive tells changes only: a P or Comfort that stood before the subscription would otherwise wait for the first
+    // change. So both driving.gear and driving.mode are asked for with a read-only Get until known: every 2 s, after
+    // 15 times every 10 s, at most 60 times (8 minutes)
     void askGear(bmw::PluginApp& page) {
-        if (hud::gearLetter(gear_) || gearAsks_ >= unsigned(kGearAsks)) return;
-        if (!gearAsks_++) note("CDS driving.gear asked for");
-        bmw::BasicString<char> name("driving.gear");
-        const bmw::CdsDelegate handler = {this, gearAnswered};
-        page.cdsGetPropertyAsync(name, handler);
-        gearClock_.arm(NBTHUD_PAGE_GEAR_ASK_MS * (gearAsks_ < unsigned(kGearQuickAsks) ? 1 : 5), 0);
+        const bool needGear = !hud::gearLetter(gear_) && gearAsks_ < unsigned(kGearAsks);
+        const bool needMode = !hud::driveModeLabel(mode_) && modeAsks_ < unsigned(kGearAsks);
+        if (!needGear && !needMode) return;
+        if (needGear) {
+            if (!gearAsks_++) note("CDS driving.gear asked for");
+            bmw::BasicString<char> name("driving.gear");
+            const bmw::CdsDelegate handler = {this, gearAnswered};
+            page.cdsGetPropertyAsync(name, handler);
+        }
+        if (needMode) {
+            if (!modeAsks_++) note("CDS driving.mode asked for");
+            bmw::BasicString<char> name("driving.mode");
+            const bmw::CdsDelegate handler = {this, modeAnswered};
+            page.cdsGetPropertyAsync(name, handler);
+        }
+        const unsigned asks = needGear && needMode ? (gearAsks_ < modeAsks_ ? gearAsks_ : modeAsks_) : (needGear ? gearAsks_ : modeAsks_);
+        gearClock_.arm(NBTHUD_PAGE_GEAR_ASK_MS * (asks < unsigned(kGearQuickAsks) ? 1 : 5), 0);
     }
     // the service reads the engine speed itself, ten times a second
     static bool rpmChanged(void*, const bmw::BasicString<unsigned short>&) { return true; }
 
-    // {"gear":6} to the small RAM file the service reads, whole or not at all
-    static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
-        HudScreen& s = *static_cast<HudScreen*>(object);
+    static int parseInt(const bmw::BasicString<unsigned short>& value) {
         const unsigned short* p = value.data();
         int number = 0;
         for (unsigned i = 0; p && p[i] && i < 40; ++i) {
             if (p[i] >= '0' && p[i] <= '9') { if (number < 100) number = number * 10 + p[i] - '0'; }
             else if (number) break;
         }
+        return number;
+    }
+
+    // {"gear":6} to the small RAM file the service reads, whole or not at all
+    static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
+        HudScreen& s = *static_cast<HudScreen*>(object);
+        const int number = parseInt(value);
         if (number == s.gear_) return true;
         if (s.gear_ < 0) note("CDS driving.gear answers");
         s.gear_ = number;
@@ -267,6 +293,24 @@ private:
     // the answer to askGear; a late one, perhaps without a gear, must not replace what a change told meanwhile
     static bool gearAnswered(void* object, const bmw::BasicString<unsigned short>& value) {
         return hud::gearLetter(static_cast<HudScreen*>(object)->gear_) ? true : gearChanged(object, value);
+    }
+
+    // {"mode":4} to the small RAM file the service reads, whole or not at all
+    static bool modeChanged(void* object, const bmw::BasicString<unsigned short>& value) {
+        HudScreen& s = *static_cast<HudScreen*>(object);
+        const int number = parseInt(value);
+        if (number == s.mode_) return true;
+        if (s.mode_ < 0) note("CDS driving.mode answers");
+        s.mode_ = number;
+        char text[16];
+        const int n = snprintf(text, sizeof text, "%d\n", number);
+        publish(NBTHUD_PAGE_MODE_NOW, NBTHUD_PAGE_MODE_NOW ".tmp", text, unsigned(n));
+        return true;
+    }
+
+    // the answer to askGear for driving.mode; a late one must not overwrite a known mode
+    static bool modeAnswered(void* object, const bmw::BasicString<unsigned short>& value) {
+        return hud::driveModeLabel(static_cast<HudScreen*>(object)->mode_) ? true : modeChanged(object, value);
     }
 
     static void run(void* owner, unsigned job) {
@@ -294,18 +338,19 @@ private:
         if (job == unsigned(kConfirmAgain)) { ++confirmSame_; confirmation(page); return; }
         // pressed while the cluster takes nothing else: it stays on, and the choice as it was
         if (job == unsigned(kBarAck) && !confirmNeeded()) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
-        // always one of No gear, A, B and C ticked, as Bar max rpm: pressing the ticked one keeps it. No gear is no file
+        // always one of No gear, Text (A), Large (B), Dial (C) and Sport (D) ticked, as Bar max rpm. No gear is no file
         if (job == unsigned(kGearNone)) unlink(NBTHUD_PAGE_GEAR);
-        if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC)) {
-            const char design = job == unsigned(kGearA) ? 'A' : job == unsigned(kGearB) ? 'B' : 'C';
+        if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC) || job == unsigned(kGearD)) {
+            const char design = job == unsigned(kGearA) ? 'A' : job == unsigned(kGearB) ? 'B' : job == unsigned(kGearC) ? 'C' : 'D';
             if (gearDesign() != design)
-                choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : "C\n");
+                choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : design == 'C' ? "C\n" : "D\n");
         }
         const char design = gearDesign();
         page.updateModel(Ids::gear_none_tick, design == 0);
         page.updateModel(Ids::gear_a_tick, design == 'A');
         page.updateModel(Ids::gear_b_tick, design == 'B');
         page.updateModel(Ids::gear_c_tick, design == 'C');
+        page.updateModel(Ids::gear_d_tick, design == 'D');
         confirmLooks_ = kConfirmLooks;
         confirmation(page);
     }
@@ -376,7 +421,7 @@ private:
 
     static char gearDesign() {
         char text[4];
-        return page_runtime::first_line(NBTHUD_PAGE_GEAR, text, sizeof text) && text[0] >= 'A' && text[0] <= 'C' ? text[0] : 0;
+        return page_runtime::first_line(NBTHUD_PAGE_GEAR, text, sizeof text) && text[0] >= 'A' && text[0] <= 'D' ? text[0] : 0;
     }
 
     // HUD settings > About, under the title "About NBT HUD": one thing a line, each within the 46 characters iDrive shows

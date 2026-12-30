@@ -5,7 +5,7 @@
 #define NBTHUD_HOME "/var/opt/hmi/data/rw/Plugins/NbtHud"
 #define NBTHUD_DRAW NBTHUD_HOME "/draw"          // the HUD rpm is switched on (the page's button, or the installer)
 #define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's HUD settings > Config)
-#define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B or C, no file: none (HUD settings > Config)
+#define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B, C or D, no file: none (HUD settings > Config)
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
 // the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
@@ -17,10 +17,14 @@
 // and for the rpm dial (design C)
 #define NBTHUD_DIAL_ATTEMPT NBTHUD_HOME "/dial-attempt"
 #define NBTHUD_DIAL_PROVEN NBTHUD_HOME "/dial-proven"
+// and for Sport (design D)
+#define NBTHUD_SPORT_ATTEMPT NBTHUD_HOME "/sport-attempt"
+#define NBTHUD_SPORT_PROVEN NBTHUD_HOME "/sport-proven"
 #define RAM3_NBTHUD_LOADED "/fs/ram3/nbthud-loaded"
 #define RAM3_NBTHUD_LAUNCHED "/fs/ram3/nbthud-launched"   // the service was started in this boot
 #define RAM3_NBTHUD_PAGE_LOG "/fs/ram3/nbthud-page.log"
 #define RAM3_NBTHUD_GEAR "/fs/ram3/nbthud-gear"          // iDrive's driving.gear, written by the plugin at each change
+#define RAM3_NBTHUD_MODE "/fs/ram3/nbthud-mode"          // iDrive's driving.mode, written by the plugin at each change
 #define RAM3_NBTHUD_AREA "/fs/ram3/nbthud-area"          // and 1, 2, 3 or 4: ticked in HUD settings > Area test
 #define RAM3_NBTHUD_NAV "/fs/ram3/nbthud-nav"            // ticked in HUD settings > Navigation log
 #define RAM3_NBTHUD_NAV_LOG "/fs/ram3/nbthud-nav.log"

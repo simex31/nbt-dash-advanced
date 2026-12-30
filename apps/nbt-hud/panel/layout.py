@@ -27,12 +27,12 @@ MAIN = dict(press=21, on_tick=610, state_line=612)
 OPT = dict(settings=53, settings_event=9053,
            about=50, event=9050, about_line=660, about_lines=6,
            config=51, config_event=9051, config_line=670, config_lines=2,
-           gear_a=841, gear_b=842, gear_c=843, bar_ack=844, gear_a_tick=680, gear_b_tick=681, gear_c_tick=682,
-           bar_ack_tick=683, gear_none=845, gear_none_tick=684,
+           gear_a=841, gear_b=842, gear_c=843, gear_d=846, bar_ack=844, gear_a_tick=680, gear_b_tick=681, gear_c_tick=682,
+           gear_d_tick=688, bar_ack_tick=683, gear_none=845, gear_none_tick=684,
            bar_rpm=52, bar_rpm_event=9052, bar_rpm_pick=851, bar_rpm_tick=685,
            areas=54, areas_event=9054, area_count=4, area_pick=861, area_tick=620, area_line=625, area_lines=2,
            nav=55, nav_event=9055, nav_pick=871, nav_tick=640, nav_line=641, nav_lines=2)
-AREAS = ("1: wide area (15, 16)", "2: lane row (0A, 0B)", "3: second arrow (08, 09)", "4 to 7: left of the arrow")   # as area_test.hpp
+AREAS = ("1: wide area on frame 1 (15, 16)", "2: wide area on frame 3 (15, 16)", "3: scan areas (01 to 3F)", "4: left picture probe (15)")   # as area_test.hpp
 BAR_RPM = (6000, 7000, 8000)   # as bar_rpm.hpp
 FIRST_TEXT = 3   # 1 and 2: the app's name (build.py)
 
@@ -83,11 +83,12 @@ class Layout:
         o.opens(menu, 705, 805, 614, "Navigation log", OPT["nav"])
         config = o.state(OPT["config"], OPT["settings"], 605, "Config", OPT["config_event"], wide=True)
         for i, (key, words) in enumerate((("gear_none", "No gear"),
-                                          ("gear_a", "Gear A: as text above the rpm"),
-                                          ("gear_b", "Gear B: large, in the arrow's place"),
-                                          ("gear_c", "Gear C: in a round rpm dial"),
+                                          ("gear_a", "Text: gear above rpm"),
+                                          ("gear_b", "Large: gear beside rpm"),
+                                          ("gear_c", "Dial: round rpm dial"),
+                                          ("gear_d", "Sport: M-style rev band"),
                                           ("bar_ack", "Bar with confirmation"))):
-            o.checkbox(config, 741 + i, OPT[key], OPT[key + "_tick"], 690 + i, words)
+            o.checkbox(config, 741 + i, OPT[key], OPT[key + "_tick"], 650 + i, words)
         for i in range(OPT["config_lines"]):
             o.line(config, 750 + i, OPT["config_line"] + i)
         bar = o.state(OPT["bar_rpm"], OPT["settings"], 606, "Bar max rpm", OPT["bar_rpm_event"])

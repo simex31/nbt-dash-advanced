@@ -158,6 +158,24 @@ At two starts on 2026-12-28 a value did come 4 s after the subscription, with th
 | 3 | 08, 09 | 0 x 0 | 24 confirmed | two large 3s, on the right; three were sent, the third was likely cut off |
 | 4 | 04, 05 | not asked | 12 shapes confirmed | one large 4, where test 3 stood; 5, 6 and 7, sent further left, not seen |
 
+These are the four tests of release 0.5.3; later releases may draw something else under the same numbers.
+
+**Photos of the HUD**, release 0.5.3, taken by hand through the windscreen. The positions are estimates, measured against
+the known size of the drawn numbers and the dial:
+
+| Photo | Seen |
+|---|---|
+| Gear A, 680 rpm | "D1", the rpm and the bar below one another, nothing overlaps |
+| Gear C, 680 rpm | the whole dial with the gear in it, clear of "rpm" |
+| Test 3 | two 3s and a part of the frame's top line; the left 3 touches "rpm" |
+| Test 4, 1400 rpm | one 4 over the end of "rpm", its left stroke not seen; no 5, 6 or 7 |
+
+- "rpm" reaches into the arrow's area (207 wide): to about x 20 with three digits, to about x 40 with four. The dial
+  begins at x 48.
+- Gear B was seen to work too; there is no photo of it.
+- Not known: whether the HUD cuts off the left stroke of the 4 (x 10 to 22) or the camera missed it. Parts of BMW's own
+  "km/h" and of the numbers are missing in the photos too.
+
 A confirmation therefore says nothing about whether something is seen. What follows from it is in
 [FINDINGS.md](FINDINGS.md#the-head-up-display).
 

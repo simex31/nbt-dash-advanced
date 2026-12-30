@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A picture for the cluster (ImageAddBitmap, 0xC05) and the one HUD settings > Area test 1 sends.
+// A picture for the cluster (ImageAddBitmap, 0xC05) and the test patterns for HUD settings > Area test.
 //
 // The areas 15 and 16 confirm shapes and show none of them (F15, 2026-12-30); a picture is seen there on an F10
 // (nbt-aacp, PR 462) and on an F15 with an NBT Evo (LeongKY's HUD-Plus guide). What is known of the format:
-//   [area u16][x u16][y u16][file type 1][part 1][of 1][picture's number][data]
+//   [area u16][x i16][y i16][file type][part 1][of 1][picture's number][data]
 //   - "part 1 of 0", as nbt_cluster sends it to a 6WB, shows nothing on a 6WA (PR 462)
-//   - the picture has to be exactly as large as its area
+//   - format 0x01 (6WA-full): headerless, picture has to be exactly as large as its area
+//   - format 0x81 (6WB): 4-byte [w u16][h u16] header before the RLE32 stream
 //   - data, NBT_RLE32: [0x80 | n][A B G R] is n times that pixel, n 2 to 127; [n][n x A B G R] single ones; rows without
 //     a break, zeros at the end up to a multiple of 8 bytes, at least one. A = 0 is transparent
 //   - on transmission type 0, as all our commands, more than about 6 KB fail with error 0C (nbt-aacp's
@@ -55,15 +56,47 @@ inline std::vector<uint8_t> packPicture(const Picture& p) {
     return out;
 }
 
-// what area test 1 shows: yellow corners, a white 1 at the left, in the middle and at the right, and below them blocks of
-// colour that begin at the very left, so a photo shows the place, what is cut off, and which colours stay with the
-// headlights on
+// format 0x81 payload: [w u16][h u16] followed by the NBT_RLE32 stream
+inline std::vector<uint8_t> packPictureHeader(const Picture& p) {
+    const std::vector<uint8_t> body = packPicture(p);
+    std::vector<uint8_t> out;
+    out.reserve(4 + body.size());
+    out.push_back(uint8_t(p.w >> 8)); out.push_back(uint8_t(p.w));
+    out.push_back(uint8_t(p.h >> 8)); out.push_back(uint8_t(p.h));
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+// simple blocky digits 1, 2 or 4 inside [x, x + span) x [y, y + tall) so photos show which test ran
+inline void drawTestDigit(Picture& p, int digit, int x, int y, int span, int tall, int stroke, uint32_t colour) {
+    if (digit == 2) {
+        const int mid = y + (tall - stroke) / 2;
+        p.box(x, y, x + span, y + stroke, colour);
+        p.box(x + span - stroke, y, x + span, mid + stroke, colour);
+        p.box(x, mid, x + span, mid + stroke, colour);
+        p.box(x, mid, x + stroke, y + tall, colour);
+        p.box(x, y + tall - stroke, x + span, y + tall, colour);
+    } else if (digit == 4) {
+        const int mid = y + (tall - stroke) / 2;
+        p.box(x, y, x + stroke, mid + stroke, colour);
+        p.box(x, mid, x + span, mid + stroke, colour);
+        p.box(x + span - stroke, y, x + span, y + tall, colour);
+    } else {
+        const int cx = x + (span - stroke) / 2;
+        p.box(cx, y, cx + stroke, y + tall, colour);
+        p.box(cx - stroke / 2, y + stroke / 2, cx, y + stroke, colour);
+    }
+}
+
+// what area test 1, 2 and 4A show: yellow corners, three white digits (1, 2 or 4) at left, middle and right, and below
+// them blocks of colour that begin at the very left, so a photo shows the place, what is cut off, and which colours
+// stay with the headlights on
 enum { kTestColours = 5 };
 inline uint32_t testColour(int i) {
     static const uint32_t colours[kTestColours] = {0xFFFF0000u, 0xFFFFFFFFu, 0xFFFFC000u, 0xFF00C000u, 0xFF0060FFu};
     return colours[i];
 }
-inline Picture testPicture(int w, int h) {
+inline Picture testPicture(int w, int h, int digit = 1) {
     Picture p(w, h);
     const int line = 3, corner = h / 10 > line ? h / 10 : line;
     const uint32_t white = 0xFFFFFFFFu, yellow = 0xFFFFC000u;
@@ -72,14 +105,19 @@ inline Picture testPicture(int w, int h) {
         p.box(right ? w - corner : 0, low ? h - line : 0, right ? w : corner, low ? h : line, yellow);
         p.box(right ? w - line : 0, low ? h - corner : 0, right ? w : line, low ? h : corner, yellow);
     }
-    const int tall = h / 3, wide = w / 24 + 1, top = h / 6, gap = w / 14;
-    const int at[] = {gap, (w - wide) / 2, w - gap - wide};
-    for (int k = 0; k < 3; ++k) {
-        p.box(at[k], top, at[k] + wide, top + tall, white);
-        p.box(at[k] - wide / 2, top + wide / 2, at[k], top + wide, white);          // the 1's short stroke
-    }
+    const int tall = h / 3, stroke = w / 40 + 1, span = w / 10 + 1, top = h / 6, gap = w / 14;
+    const int at[] = {gap, (w - span) / 2, w - gap - span};
+    for (int k = 0; k < 3; ++k) drawTestDigit(p, digit, at[k], top, span, tall, stroke, white);
     const int block = w / 7, from = h * 6 / 10, to = h * 8 / 10;
     for (int k = 0; k < kTestColours; ++k) p.box(k * block, from, (k + 1) * block, to, testColour(k));
+    return p;
+}
+
+// tiny bordered square for test 4's format 0x81 probe
+inline Picture probePicture(int w, int h) {
+    Picture p(w, h);
+    p.box(0, 0, w, h, 0xFFFF0000u);
+    if (w > 6 && h > 6) p.box(3, 3, w - 3, h - 3, 0xFFFFFFFFu);
     return p;
 }
 

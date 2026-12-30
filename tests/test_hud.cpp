@@ -705,6 +705,95 @@ void dial() {
     }
 }
 
+// Sport HUD layout (design D): M-style rev band, scale digits, large gear, divider and SPORT label; hides bar and texts
+void sport() {
+    // fill steps and hysteresis across 6000, 7000, 8000 rpm
+    for (int maxRpm = 6000; maxRpm <= 8000; maxRpm += 1000) {
+        CHECK(hud::sportLit(-50, maxRpm, -1) == 0 && hud::sportLit(0, maxRpm, -1) == 0);
+        CHECK(hud::sportLit(maxRpm, maxRpm, -1) == hud::kSportSteps && hud::sportLit(maxRpm + 900, maxRpm, -1) == hud::kSportSteps);
+        const int mid = maxRpm / 2;
+        CHECK(hud::sportLit(mid, maxRpm, -1) == hud::kSportSteps / 2);
+        const int step = maxRpm / hud::kSportSteps;
+        const int at5 = 5 * step;
+        CHECK(hud::sportLit(at5 + step / 2, maxRpm, 5) == 5);                  // inside hysteresis band
+        CHECK(hud::sportLit(at5 + step * 7 / 10, maxRpm, 5) == 6);             // crosses up
+        CHECK(hud::sportLit(at5 - step / 2, maxRpm, 5) == 5);                  // inside hysteresis band going down
+        CHECK(hud::sportLit(at5 - step * 7 / 10, maxRpm, 5) == 4);             // crosses down
+    }
+    // driving mode labels: known BMW CDS values and unknown -> 0 (no static text)
+    CHECK(!hud::driveModeLabel(-1) && !hud::driveModeLabel(0) && !hud::driveModeLabel(1) && !hud::driveModeLabel(10));
+    CHECK(std::string(hud::driveModeLabel(2)) == "COMFORT" && std::string(hud::driveModeLabel(4)) == "SPORT");
+    CHECK(std::string(hud::driveModeLabel(5)) == "SPORT+" && std::string(hud::driveModeLabel(7)) == "ECO PRO");
+    CHECK(std::string(hud::driveModeLabel(8)) == "ECO PRO+" && std::string(hud::driveModeLabel(9)) == "COMFORT+");
+    // every combination of lit, maxRpm, gear and driving mode produces valid bounded polygons with allowed 6WA-full colours
+    static const char gears[] = {0, 'P', 'R', 'N', '1', '2', '3', '4', '5', '6', '7', '8'};
+    static const int modes[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
+    for (int maxRpm = 6000; maxRpm <= 8000; maxRpm += 1000)
+        for (int lit = 0; lit <= hud::kSportSteps; lit += 5)
+            for (size_t gi = 0; gi < sizeof gears; ++gi)
+                for (size_t mi = 0; mi < sizeof modes / sizeof modes[0]; ++mi) {
+                    const std::vector<hud::ColouredShape> shapes = hud::sportShapes(lit, maxRpm, gears[gi], modes[mi]);
+                    CHECK(shapes.size() >= (modes[mi] ? 13u : 8u));
+                    bool hasTrack = false, hasFill = false, hasInk = false;
+                    for (size_t i = 0; i < shapes.size(); ++i) {
+                        const uint8_t c = shapes[i].colour;
+                        CHECK(c == hud::kSportTrackColour || c == hud::kSportFillColour || c == hud::kSportInkColour);
+                        hasTrack = hasTrack || c == hud::kSportTrackColour;
+                        hasFill = hasFill || c == hud::kSportFillColour;
+                        hasInk = hasInk || c == hud::kSportInkColour;
+                        const hud::Shape& s = shapes[i].shape;
+                        CHECK(s.size() >= 3 && s.size() <= size_t(hud::kShapePoints));
+                        for (size_t p = 0; p < s.size(); ++p)
+                            CHECK(s[p].x >= 0 && s[p].x < 207 && s[p].y >= 0 && s[p].y < 152);
+                    }
+                    CHECK(hasTrack && hasInk && hasFill == (lit > 0));
+                }
+    // full App run with design D: draws Sport shapes (no static mode text when mode=0), redraws when driveMode arrives
+    hud::World w = up(); w.gear = 8;
+    {
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'D';
+        hud::App a(o, out, log); long long t = 0;
+        idle(a, t, 5000, 2400, w, &out);
+        CHECK(a.state() == hud::App::kDrawing && a.sportDrawn() && !a.dialDrawn() && !barShown(out));
+        const size_t shapesBefore = out.count(hud::kTerminal, 0x21D);
+        CHECK(shapesBefore >= 10 && out.count(hud::kTerminal, 0x20E) >= 2);
+        CHECK(out.latin1(hud::kF15.dist).empty() && out.latin1(hud::kF15.unit).empty());
+        // live driving.mode arrives: Sport redraws with divider + mode label
+        w.driveMode = 5;
+        idle(a, t, 6000, 2400, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x21D) > shapesBefore && log.has("driving mode SPORT+ (driving.mode 5)"));
+        // switching to No gear restores "rpm", dist and the distance bar
+        a.setGear(0);
+        idle(a, t, 8000, 2400, w, &out);
+        CHECK(!a.sportDrawn() && barShown(out));
+        CHECK(out.latin1(hud::kF15.dist) == "2400" && out.latin1(hud::kF15.unit) == "rpm");
+    }
+    {   // a cluster that refuses Sport's shapes: falls back to the bar and restores "rpm"
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'D';
+        hud::App a(o, out, log); long long t = 0; size_t seen = 0;
+        for (; t < 15000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(1500 + int(t / 10)), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                const hud::Out& m = out.v[seen];
+                if (m.fkt == 0x21D) a.take(answer(m, hud::kOpErrorAck), t + 5);
+                else if (m.op != hud::kOpStart) a.take(answer(m), t + 5);
+            }
+        }
+        CHECK(log.has("refuses Sport's shapes") && !log.has("the dial's shapes") && !a.sportDrawn() && barShown(out) && a.state() == hud::App::kDrawing);
+        CHECK(out.latin1(hud::kF15.unit) == "rpm");
+        a.setGear('C');                                                // refused for Sport only: the dial is tried
+        idle(a, t, 18000, 1500, w, &out);
+        CHECK(a.dialDrawn());
+        a.setGear('D');
+        idle(a, t, 21000, 1500, w, &out);
+        CHECK(!a.sportDrawn());
+        a.setDraw(false); idle(a, t, 22000, 1500, w, &out);            // off and on again is one more try
+        a.setDraw(true); idle(a, t, 26000, 1500, w, &out);
+        CHECK(a.sportDrawn());
+    }
+}
+
 hud::Heard heard(uint8_t block, uint16_t fkt, const char* bytes, size_t n) {
     hud::Heard m;
     memset(&m, 0, sizeof m);
@@ -809,7 +898,9 @@ void navLogLong() {
 void pictures() {
     hud::Picture noise(37, 11);
     for (size_t i = 0; i < noise.px.size(); ++i) noise.px[i] = i < 150 ? 0xFF000000u + unsigned(i) * 77 : (i / 9 % 3) * 0x01020304u;
-    const hud::Picture all[] = {noise, hud::testPicture(286, 150), hud::testPicture(180, 60), hud::testPicture(16, 16), hud::Picture(127, 2)};
+    const hud::Picture all[] = {noise, hud::testPicture(286, 150, 1), hud::testPicture(286, 150, 2),
+                                hud::testPicture(286, 150, 4), hud::testPicture(180, 60, 1),
+                                hud::testPicture(16, 16, 2), hud::probePicture(32, 32), hud::Picture(127, 2)};
     for (size_t n = 0; n < sizeof all / sizeof all[0]; ++n) {
         const std::vector<uint8_t> d = hud::packPicture(all[n]);
         std::vector<uint32_t> px;
@@ -827,45 +918,47 @@ void pictures() {
         }
         CHECK(px == all[n].px && d.size() - at >= 1 && d.size() - at <= 8);
     }
-    const size_t bytes = hud::packPicture(hud::testPicture(286, 150)).size();
-    printf("area test 1's picture: %u bytes\n", unsigned(bytes));
-    CHECK(bytes <= size_t(hud::kPictureMax));
+    for (int d = 1; d <= 4; ++d) {
+        if (d == 3) continue;
+        const size_t bytes = hud::packPicture(hud::testPicture(286, 150, d)).size();
+        printf("area test %d's picture: %u bytes\n", d, unsigned(bytes));
+        CHECK(bytes <= size_t(hud::kPictureMax));
+    }
+    const std::vector<uint8_t> hdr = hud::packPictureHeader(hud::probePicture(32, 32));
+    CHECK(hdr.size() > 4 && hdr[0] == 0 && hdr[1] == 32 && hdr[2] == 0 && hdr[3] == 32 && hdr.size() <= size_t(hud::kPictureMax));
 }
 
-// HUD settings > Area test: number and frame into both areas of a pair, inside the size the cluster gives; its refusals
-// leave the rpm alone; nothing of it stays
+// HUD settings > Area test:
+//   1: wide picture on frame 1 (15, 16)
+//   2: wide picture via frame 3 swap (20E 0001 0003, restored with 20E 0003 0001)
+//   3: read-only C04 scan of 01..3F + 82/02
+//   4: probe A (fmt 01, x=-80) and probe B (fmt 81, x=-80) on 15
 void areaTest() {
     hud::World w = up(); w.gear = 8;
-    for (int i = 0; i < hud::kTestAreas; ++i) for (int kind = 0; kind < 3; ++kind) {   // a size, no answer to it, all refused
+    // test 1 (Frame 1) and test 2 (Frame 3): size known, no size answer, and picture refused
+    for (int i = 0; i < 2; ++i) for (int kind = 0; kind < 3; ++kind) {
         Lines log; Sent out; hud::Options o = drawing(); o.barAck = true; o.gear = 'B';
         hud::App a(o, out, log); long long t = 0; size_t seen = 0;
-        const hud::TestArea& area = hud::testArea(i);
-        const int width = kind ? area.w : 180, height = kind ? area.h : 60;
-        const bool drawsPicture = hud::testTakesPicture(i);
-        const uint16_t drawnWith = drawsPicture ? 0xC05 : 0x21D;
-        size_t polygons = 0, sent = 0;
-        for (; t < 22000; t += 20) {
+        const int width = kind ? int(hud::kWideW) : 180, height = kind ? int(hud::kWideH) : 60;
+        const int digit = i == hud::kTestFrame1 ? 1 : 2;
+        size_t pics = 0, swapTo3 = 0, swapTo1 = 0;
+        for (; t < 24000; t += 20) {
             if (t == 3000) a.setTest(i, true);
-            if (t == 14000) a.setTest(i, false);     // a picture is counted 8 s after it, and that is up to 1.7 s after the tick
+            if (t == 15000) a.setTest(i, false);
             if (t % 100 == 0) a.take(rpm(1000 + int(t / 20)), t);
             a.step(w, t);
             for (; seen < out.v.size(); ++seen) {
                 const hud::Out& c = out.v[seen];
-                const bool ours = c.data.size() > 1 && hud::testOf(c.data[1]) == i;
-                if (c.fkt == 0x21D && ours) {
-                    ++polygons;
-                    CHECK(c.op == hud::kOpStartResultAck && c.data.size() == 6u + 4u * c.data[5]);
-                    for (size_t p = 6; p + 3 < c.data.size(); p += 4)
-                        CHECK(((c.data[p] << 8) | c.data[p + 1]) < width && ((c.data[p + 2] << 8) | c.data[p + 3]) < height);
-                }
+                if (c.fkt == 0x20E && c.data.size() == 4 && c.data[1] == 0x01 && c.data[3] == 0x03) ++swapTo3;
+                if (c.fkt == 0x20E && c.data.size() == 4 && c.data[1] == 0x03 && c.data[3] == 0x01) ++swapTo1;
                 if (c.fkt == 0xC05) {
-                    ++sent;
-                    CHECK(ours && drawsPicture && c.op == hud::kOpStartResultAck && c.tx == 0);
-                    static const uint8_t head[] = {0, 0, 0, 0, 1, 1, 1, 1};             // at 0, 0; part 1 of 1
+                    ++pics;
+                    CHECK(c.op == hud::kOpStartResultAck && c.tx == 0);
+                    static const uint8_t head[] = {0, 0, 0, 0, 1, 1, 1, 1};
                     CHECK(c.data.size() > 10 && !memcmp(&c.data[2], head, sizeof head));
-                    CHECK(std::vector<uint8_t>(c.data.begin() + 10, c.data.end()) == hud::packPicture(hud::testPicture(width, height)));
+                    CHECK(std::vector<uint8_t>(c.data.begin() + 10, c.data.end()) == hud::packPicture(hud::testPicture(width, height, digit)));
                     hud::In m = answer(c);
-                    if (kind == 2) { m.op = hud::kOpErrorAck; m.data.clear(); hud::put16(m.data, 0x0C01); }   // names no area
+                    if (kind == 2) { m.op = hud::kOpErrorAck; m.data.clear(); hud::put16(m.data, 0x0C01); }
                     else { m.data.push_back(c.data[9]); m.data.push_back(1); }
                     a.take(m, t + 5);
                 } else if (c.fkt == 0xC04) {
@@ -874,25 +967,185 @@ void areaTest() {
                     if (kind == 2) m.op = hud::kOpErrorAck;
                     else { hud::put16(m.data, 180); hud::put16(m.data, 60); }
                     a.take(m, t + 5);
-                } else a.take(answer(c, kind == 2 && ours && c.fkt != 0x204 ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
+                } else {
+                    const bool testAreaCmd = c.data.size() > 1 && (c.data[1] == 0x15 || c.data[1] == 0x16 || c.data[1] == 0x03);
+                    a.take(answer(c, kind == 2 && testAreaCmd && c.fkt != 0x204 ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
+                }
             }
-            if (t == 11000) {
-                CHECK(drawsPicture ? sent == 2 && !polygons : polygons >= 2 * 5 && polygons % 2 == 0 && !sent);
-                CHECK(out.last(0x204, area.a) > out.last(drawnWith, area.a) && out.v[out.last(0x204, area.b)].data[2] == 1);
+            if (t == 12000) {
+                if (i == hud::kTestFrame1) {
+                    CHECK(pics == 2 && swapTo3 == 0);
+                    CHECK(out.last(0x204, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x16)].data[2] == 1);
+                } else {
+                    CHECK(pics == 1 && swapTo3 == 1 && swapTo1 == 0);
+                    CHECK(out.last(0x20E, 0x16) > out.last(0xC05, 0x15) && out.last(0x20E, 0x01) > out.last(0x20E, 0x16));
+                }
             }
         }
         CHECK(a.state() == hud::App::kDrawing && a.gearDrawn() && a.terminal().foreign() == 0 && a.terminal().errors() == 0);
         CHECK(log.has("ticked") && log.has("commands confirmed") && log.has(kind ? "a guess, no size heard" : "180 x 60 (the cluster's size)"));
-        CHECK(log.has(" refused 21D") == (kind == 2 && !drawsPicture));
-        CHECK(log.has("for area 15 refused, error 9: 0C 01") == (kind == 2 && drawsPicture));
-        CHECK(log.has("for area 16 confirmed after") == (kind != 2 && drawsPicture));
-        CHECK(out.last(0x220, area.a) > out.last(drawnWith, area.a) && out.last(0x220, area.b) > out.last(drawnWith, area.b));
-        CHECK(out.v[out.last(0x204, area.a)].data[2] == (area.a == 0x0A ? 1 : 0));
+        CHECK(log.has("for area 15 refused, error 9: 0C 01") == (kind == 2));
+        CHECK(log.has("for area 15 confirmed after") == (kind != 2));
+        CHECK(out.last(0x220, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x15)].data[2] == 0);
+        if (i == hud::kTestFrame3) CHECK(swapTo1 == 1 && out.v[out.last(0x204, 0x03)].data[2] == 0);
     }
-    {   // all three at once on the car's bus, then a stop: the queue has room, and the areas are emptied
+    {   // test 2 (Frame 3): stop restores frame 3 -> frame 1
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setTest(hud::kTestFrame3, true); idle(a, t, 6000, 812, w, &out);
+        CHECK(out.last(0x20E, 0x01) >= 0 && out.last(0x20E, 0x03) < 0);
+        hud::World stop = w; stop.stop = true;
+        a.step(stop, t);
+        CHECK(a.state() == hud::App::kStopped && out.last(0x20E, 0x03) > out.last(0x20E, 0x01));
+    }
+    // test 2 cut off by an iDrive restart or a lost link: nothing is sent meanwhile, then the swap is undone once, first of
+    // all, also when the HUD rpm was switched off or a stop was asked meanwhile. Still ticked (3): shown again after a rest
+    for (int cut = 0; cut < 2; ++cut) for (int then = 0; then < 4; ++then) {
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setTest(hud::kTestFrame3, true); idle(a, t, 6000, 812, w, &out);
+        CHECK(out.last(0x20E, 0x01) >= 0 && out.last(0x20E, 0x03) < 0);
+        hud::World down = w; if (cut) down.linkUp = false; else down.hmiDown = true;
+        const size_t before = out.v.size();
+        idle(a, t, 8000, 812, down, &out);
+        CHECK(out.v.size() == before && a.frameSwapped());     // the service keeps listening for the link while it is set
+        if (then != 3) a.setTest(hud::kTestFrame3, false);
+        if (then == 1) a.setDraw(false);
+        hud::World back = w; back.stop = then == 2;
+        a.step(back, t);
+        CHECK(out.v.size() > before && out.v[before].fkt == 0x20E && out.v[before].data[1] == 0x03 && out.v[before].data[3] == 0x01);
+        CHECK(out.v[out.last(0x204, 0x03)].data[2] == 0 && !a.frameSwapped());
+        idle(a, t, 10500, 812, back, &out);                     // the rest of 3 s is not over
+        size_t swaps = 0;
+        for (size_t i = before; i < out.v.size(); ++i) if (out.v[i].fkt == 0x20E) ++swaps;
+        CHECK(swaps == 1);
+        idle(a, t, 16000, 812, back, &out);
+        size_t undone = 0, again = 0;
+        for (size_t i = before; i < out.v.size(); ++i) if (out.v[i].fkt == 0x20E) {
+            if (out.v[i].data[1] == 0x03) ++undone;
+            if (out.v[i].data[1] == 0x01) ++again;
+        }
+        CHECK(undone == 1 && again == (then == 3 ? 1u : 0u) && a.frameSwapped() == (then == 3));
+        CHECK((a.state() == hud::App::kDrawing) == (then == 0 || then == 3));
+    }
+    {   // test 2 in an area too large for a picture: nothing swapped, so unticking swaps nothing back
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0; size_t seen = 0;
+        a.setTest(hud::kTestFrame3, true);
+        for (; t < 9000; t += 20) {
+            if (t == 6000) a.setTest(hud::kTestFrame3, false);
+            if (t % 100 == 0) a.take(rpm(812), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                hud::In m = answer(out.v[seen]);
+                if (out.v[seen].fkt == 0xC04) { hud::put16(m.data, 500); hud::put16(m.data, 300); }
+                a.take(m, t + 5);
+            }
+        }
+        CHECK(log.has("too large for one") && !a.frameSwapped() && out.count(hud::kTerminal, 0x20E) == 0);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+    {   // a layout behind test 2 is not redrawn: it does not count as drawn, so its guard is not proven by it
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'D';
+        hud::App a(o, out, log); long long t = 0;
+        idle(a, t, 4000, 812, w, &out);
+        CHECK(a.sportDrawn());
+        a.setTest(hud::kTestFrame3, true); idle(a, t, 9000, 812, w, &out);
+        CHECK(a.frameSwapped() && !a.sportDrawn() && !a.dialDrawn() && !a.gearDrawn());
+        a.setTest(hud::kTestFrame3, false); idle(a, t, 14000, 812, w, &out);
+        CHECK(!a.frameSwapped() && a.sportDrawn());
+    }
+    // a stop while a test only waits for the area's size: no swap that was never made is undone, 15 and 16 stay alone
+    for (int i = 0; i < hud::kTestCount; ++i) {
+        if (!hud::testUsesWide(i)) continue;
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        idle(a, t, 2000, 812, w, &out);
+        a.setTest(i, true);
+        for (; t < 2500; t += 20) { if (t % 100 == 0) a.take(rpm(812), t); a.step(w, t); }   // no answer yet
+        CHECK(out.last(hud::Terminal::kImageGetSize, 0x15) >= 0 && out.last(0xC05, 0x15) < 0);
+        hud::World stop = w; stop.stop = true;
+        a.step(stop, t);
+        CHECK(a.state() == hud::App::kStopped && out.count(hud::kTerminal, 0x20E) == 0 && out.last(0x204, 0x15) < 0);
+    }
+    {   // test 1 unticked and ticked again at once: hidden for 3 s before it is shown again
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setTest(hud::kTestFrame1, true); idle(a, t, 5000, 812, w, &out);
+        a.setTest(hud::kTestFrame1, false); idle(a, t, 5400, 812, w, &out);
+        a.setTest(hud::kTestFrame1, true);
+        const size_t before = out.count(hud::kTerminal, 0xC05);
+        idle(a, t, 8000, 812, w, &out);
+        CHECK(before == 2 && out.count(hud::kTerminal, 0xC05) == 2 && out.v[out.last(0x204, 0x15)].data[2] == 0);
+        idle(a, t, 11000, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0xC05) == 4 && out.v[out.last(0x204, 0x15)].data[2] == 1);
+    }
+    {   // test 3: read-only C04 sweep across 01..3F on 82/00 plus 0x15 on 82/02
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0; size_t seen = 0;
+        size_t scanned00 = 0, scanned02 = 0;
+        for (; t < 12000; t += 20) {
+            if (t == 2000) a.setTest(hud::kTestScan, true);
+            if (t % 100 == 0) a.take(rpm(1200), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                const hud::Out& c = out.v[seen];
+                if (c.fkt == 0xC04 && c.inst == 0) {
+                    ++scanned00;
+                    const unsigned area = c.data[1];
+                    hud::In m = answer(c);
+                    if (area == 0x15 || area == 0x16) { hud::put16(m.data, 286); hud::put16(m.data, 150); }
+                    else if (area <= 0x14) { hud::put16(m.data, 0); hud::put16(m.data, 0); }
+                    else if (area < 0x30) { m.op = hud::kOpErrorAck; m.data.push_back(0x05); }
+                    else { m.op = hud::kOpError; m.data.clear(); m.data.push_back(0x05); }
+                    a.take(m, t + 5);
+                } else if (c.fkt == 0xC04 && c.inst == hud::kScanHudInst) {
+                    ++scanned02;
+                    hud::In m = answer(c, hud::kOpError); m.inst = hud::kScanHudInst; m.data.clear(); m.data.push_back(0x01);
+                    a.take(m, t + 5);
+                } else a.take(answer(c), t + 5);
+            }
+        }
+        CHECK(scanned00 == 0x3F && scanned02 == 1);
+        CHECK(a.state() == hud::App::kDrawing && a.terminal().errors() == 0 && a.terminal().foreign() == 0);
+        CHECK(log.has("82/00 area 15 is 286 x 150") && log.has("82/00 area 16 is 286 x 150"));
+        CHECK(log.has("scan 01..3F: 2 sized (15 16), 20 zero") && log.has("41 refused, 0 silent; 82/02 refused (01)"));
+    }
+    {   // test 4: probe A (fmt 01, x=-80) then probe B (fmt 81, x=-80, [W][H] header) on area 15
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0; size_t seen = 0;
+        size_t probeA = 0, probeB = 0;
+        for (; t < 20000; t += 20) {
+            if (t == 2000) a.setTest(hud::kTestProbe, true);
+            if (t == 18000) a.setTest(hud::kTestProbe, false);
+            if (t % 100 == 0) a.take(rpm(1500), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                const hud::Out& c = out.v[seen];
+                if (c.fkt == 0xC04) {
+                    hud::In m = answer(c); hud::put16(m.data, 286); hud::put16(m.data, 150);
+                    a.take(m, t + 5);
+                } else if (c.fkt == 0xC05) {
+                    const uint16_t ux = uint16_t((c.data[2] << 8) | c.data[3]);
+                    CHECK(ux == uint16_t(hud::kProbeX & 0xFFFF));
+                    if (c.data[6] == hud::kFormatRaw) {
+                        ++probeA;
+                        hud::In m = answer(c); m.data.push_back(c.data[9]); m.data.push_back(1);
+                        a.take(m, t + 5);
+                    } else if (c.data[6] == hud::kFormatHdr) {
+                        ++probeB;
+                        CHECK(c.data.size() > 14 && c.data[10] == 0 && c.data[11] == 32 && c.data[12] == 0 && c.data[13] == 32);
+                        hud::In m = answer(c, hud::kOpErrorAck); m.data.clear(); hud::put16(m.data, 0x0604);
+                        a.take(m, t + 5);
+                    } else CHECK(false);
+                } else a.take(answer(c), t + 5);
+            }
+        }
+        CHECK(probeA == 1 && probeB == 1);
+        CHECK(a.state() == hud::App::kDrawing && a.terminal().errors() == 0 && a.terminal().foreign() == 0);
+        CHECK(log.has("probe A (fmt 01, x=-80") && log.has("probe B (fmt 81, x=-80"));
+        CHECK(log.has("area test 4: the picture for area 15 refused, error 9: 06 04"));
+        CHECK(a.terminal().testAcks(hud::kTestProbe) >= 4 && a.terminal().testErrors(hud::kTestProbe) == 1);
+        CHECK(log.has("commands confirmed, 1 refused"));
+        CHECK(out.last(0x220, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x15)].data[2] == 0);
+    }
+    {   // all four ticked at once on a slow bus, then stop: queue stays bounded, no collision on 15/16
         Lines log; SlowSent out; hud::Options o = drawing(); o.gear = 'C';
         hud::App a(o, out, log); long long t = 0;
-        for (int i = 0; i < hud::kTestAreas; ++i) a.setTest(i, true);
+        for (int i = 0; i < hud::kTestCount; ++i) a.setTest(i, true);
         for (; t < 20000; t += 5) {
             if (t % 15 == 0 && out.queued) --out.queued;
             if (t % 100 == 0) a.take(rpm(800 + int(t % 3000)), t);
@@ -900,56 +1153,10 @@ void areaTest() {
         }
         hud::World stop = w; stop.stop = true;
         a.step(stop, t);
-        printf("three area tests: at most %u waiting\n", out.most);
+        printf("four area tests: at most %u waiting\n", out.most);
         CHECK(out.most < 100 && a.state() == hud::App::kStopped);
-        for (int i = 0; i < hud::kTestAreas; ++i) {
-            const uint16_t with = hud::testTakesPicture(i) ? 0xC05 : 0x21D;
-            CHECK(out.last(with, hud::testArea(i).a) >= 0 && out.last(with, hud::testArea(i).b) >= 0);
-            CHECK(out.last(0x220, hud::testArea(i).a) > out.last(with, hud::testArea(i).a));
-            CHECK(out.v[out.last(0x204, hud::testArea(i).a)].data[2] == 0);
-        }
+        CHECK(out.last(0x220, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x15)].data[2] == 0);
     }
-    {   // unticked and ticked again at once: hidden for 3 s before it is shown again (it could stay dark)
-        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
-        a.setTest(0, true); idle(a, t, 5000, 812, w, &out);
-        a.setTest(0, false); idle(a, t, 5400, 812, w, &out);
-        a.setTest(0, true);
-        const size_t before = out.count(hud::kTerminal, 0xC05);
-        idle(a, t, 8000, 812, w, &out);
-        CHECK(before == 2 && out.count(hud::kTerminal, 0xC05) == 2 && out.v[out.last(0x204, 0x15)].data[2] == 0);
-        idle(a, t, 11000, 812, w, &out);
-        CHECK(out.count(hud::kTerminal, 0xC05) == 4 && out.v[out.last(0x204, 0x15)].data[2] == 1);
-    }
-    static const char designs[] = {0, 'B', 'C'};                       // the fourth: left of the arrow's area
-    for (int d = 0; d < 3; ++d) for (int refuse = 0; refuse < 2; ++refuse) {
-        Lines log; Sent out; hud::Options o = drawing(); o.gear = designs[d];
-        hud::App a(o, out, log); long long t = 0; size_t seen = 0;
-        int left = 0;
-        for (; t < 20000; t += 20) {
-            if (t == 6000) { CHECK(a.gearDrawn() == (designs[d] == 'B') && a.dialDrawn() == (designs[d] == 'C')); a.setLeftTest(true); }
-            if (t == 12000) { CHECK(!a.gearDrawn() && !a.dialDrawn()); a.setLeftTest(false); }
-            if (t % 100 == 0) a.take(rpm(2000), t);
-            a.step(w, t);
-            for (; seen < out.v.size(); ++seen) {
-                const hud::Out& c = out.v[seen];
-                const bool below = c.fkt == 0x21D && c.data[6] == 0xFF;
-                if (below) { ++left; CHECK(c.op == hud::kOpStartResultAck && t >= 6000 && t < 12000); }
-                if (c.op == hud::kOpStartResultAck)
-                    a.take(answer(c, below && refuse ? hud::kOpErrorAck : hud::kOpResultAck), t + 5);
-            }
-        }
-        CHECK(left == 2 * 4);                                          // 5 and 7 of one shape, 6 of two; both areas
-        CHECK(a.state() == hud::App::kDrawing && a.terminal().foreign() == 0);
-        CHECK(a.gearDrawn() == (designs[d] == 'B') && a.dialDrawn() == (designs[d] == 'C'));
-        CHECK(log.has(refuse ? "shapes confirmed, 8 refused" : "shapes confirmed, 0 refused"));
-        if (!designs[d]) CHECK(out.last(0x220, 0x05) > out.last(0x21D, 0x05));
-    }
-    for (int i = 0; i < hud::kTestAreas; ++i)                          // a low row, a tiny area: still inside
-        for (int h = 16; h <= 200; h += 23) {
-            const std::vector<hud::Shape> s = hud::testShapes(i, 40, h);
-            for (size_t n = 0; n < s.size(); ++n) for (size_t k = 0; k < s[n].size(); ++k)
-                CHECK(s[n][k].x >= 0 && s[n][k].x < 40 && s[n][k].y >= 0 && s[n][k].y < h);
-        }
 }
 
 // a bus that takes 200 ms a command: the newest rpm goes out, old ones do not pile up, and hiding is never crowded out
@@ -1254,6 +1461,29 @@ void drawGuard() {
             idle(a, t, 4000, 812, w, &out);
             CHECK(!a.dialDrawn() && out.count(hud::kTerminal, 0x21D) == 0 && barShown(out) && log.has("dial-attempt could not"));
         }
+        for (int kind = 0; kind < 2; ++kind) {   // so is Sport's: a dial that is proven does not let it draw
+            GuardFolder dial, own;
+            dial.touch(dial.draw); dial.touch(dial.proven); own.touch(own.draw);
+            hud::DrawGuard proven(dial.paths), fresh(own.paths);
+            CHECK(proven.start() == hud::DrawGuard::kProven && fresh.start() == hud::DrawGuard::kFresh);
+            Lines log; Sent out; hud::Options o = drawing(); o.gear = 'D';
+            hud::App a(o, out, log); long long t = 0;
+            a.setDialGuard(&proven); a.setSportGuard(kind ? &broken : &fresh);
+            hud::World w = up(); w.gear = 8;
+            idle(a, t, 4000, 812, w, &out);
+            CHECK(a.sportDrawn() == !kind && !a.dialDrawn() && a.state() == hud::App::kDrawing);
+            if (!kind) {
+                CHECK(GuardFolder::there(own.attempt) && !GuardFolder::there(dial.attempt));
+                bool proved = false;                                   // 2 minutes of Sport prove Sport
+                for (long long s = 0; s <= 121000; s += 1000) proved = fresh.tick(a.sportDrawn(), t + s) || proved;
+                CHECK(proved && GuardFolder::there(own.proven) && !GuardFolder::there(own.attempt));
+                continue;
+            }
+            CHECK(out.count(hud::kTerminal, 0x21D) == 0 && barShown(out) && log.has("sport-attempt could not"));
+            a.setGear('C');                                            // the dial has its own proof and still draws
+            idle(a, t, 6000, 812, w, &out);
+            CHECK(a.dialDrawn() && !a.sportDrawn());
+        }
         hud::DrawGuard next(g.paths);                                  // the head unit did not survive it
         CHECK(next.start() == hud::DrawGuard::kTripped && !GuardFolder::there(g.draw));
     }
@@ -1425,6 +1655,7 @@ int main() {
     barForms();
     gears();
     dial();
+    sport();
     slowBus();
     areaTest();
     navLog();

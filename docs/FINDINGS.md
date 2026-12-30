@@ -68,6 +68,7 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 | 0A and 0B answer 0 x 0, confirm shapes and show none as tested. nbt_cluster's lane row does show there on an F10 | CAR: F15, PR 462 | not used; the reason is not known |
 | 08 and 09 answer 0 x 0 and show shapes in the arrow's place, on the right | CAR: F15 | not used: nothing gained over 04 and 05 |
 | Nothing drawn left of 0 in 04 and 05 is seen | CAR: F15 | gear B and the dial stand right of the rpm |
+| A rpm of four digits with its "rpm" covers about the first 40 of the 207 px of 04 and 05 | estimated from photos of the F15 | the dial begins at 48, gear B at 67: no room to grow to the left |
 | `C06` is refused, `215` is confirmed and moves nothing, a picture's start position is ignored | CAR: PR 462 | none of them is sent |
 
 **Pictures (`C05`)**

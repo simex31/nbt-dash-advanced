@@ -3,6 +3,29 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.7.0 - 2026-12-30
+
+A new HUD layout, Sport. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- Config: a fourth layout, Sport: a bent rev band with its scale, the gear and the driving mode, in the place of BMW's bar
+  and the rpm's number. The driving mode is left out while iDrive does not say it
+- The layouts are now called Text, Large, Dial and Sport. A choice made before stays
+- Sport has a draw guard of its own: when its first 2 minutes of drawing are cut short, it is switched off at the next start
+- When the cluster refuses the shapes of Dial or Sport, the other one can still be used
+- Area test: four new tests of the HUD's wide picture area, for a parked car: a picture beside the texts, a picture on a
+  frame of its own, a list of all areas' sizes, and a picture further left
+- The findings of the area tests of 0.5.3 in an F15 are in docs/CAR-LOGS-F15-30D.md
+
+### Installer
+
+- The reboot's warning names the HUD layout that is not proven yet
+
+### Documentation
+
+- README: a drawing of the four HUD layouts, and an illustration of Sport
+
 ## 0.6.0 - 2026-12-30
 
 Mostly fixes for rare failures, in both apps and the installer. Not tried in a car yet.

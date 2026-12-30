@@ -10,6 +10,7 @@
 #define NBTHUD_PAGE_AREA "area"
 #define NBTHUD_PAGE_NAV "nav"
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
+#define NBTHUD_PAGE_MODE_NOW "mode-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
 #define NBTHUD_PAGE_CONFIRM_MS 10
 #define NBTHUD_PAGE_GEAR_ASK_MS 10
@@ -69,6 +70,14 @@ static void gearIs(const unsigned short* json, const char* file) {
     assert(f && fgets(text, sizeof text, f) && !fclose(f) && !strcmp(text, file));
 }
 
+static void modeIs(const unsigned short* json, const char* file) {
+    const bmw::CdsDelegate& d = bmw::properties[1].handler;
+    assert(d.function(d.object, bmw::BasicString<unsigned short>(json)));
+    char text[16] = "";
+    FILE* f = fopen("mode-now", "r");
+    assert(f && fgets(text, sizeof text, f) && !fclose(f) && !strcmp(text, file));
+}
+
 // the one rpm ticked in HUD settings > Bar max rpm, or 0 when it is not exactly one
 static int barTicked() {
     int rpm = 0, ticks = 0;
@@ -80,10 +89,10 @@ static int barTicked() {
 // the one gear entry ticked in HUD settings > Config: 'N' for No gear, or 0 when it is not exactly one
 static char gearTicked() {
     typedef hud_page::OptionIds Ids;
-    static const unsigned ticks[] = {Ids::gear_none_tick, Ids::gear_a_tick, Ids::gear_b_tick, Ids::gear_c_tick};
+    static const unsigned ticks[] = {Ids::gear_none_tick, Ids::gear_a_tick, Ids::gear_b_tick, Ids::gear_c_tick, Ids::gear_d_tick};
     char which = 0;
     int count = 0;
-    for (unsigned i = 0; i < 4; ++i) if (bmw::model_bools[ticks[i]]) { which = "NABC"[i]; ++count; }
+    for (unsigned i = 0; i < 5; ++i) if (bmw::model_bools[ticks[i]]) { which = "NABCD"[i]; ++count; }
     return count == 1 ? which : 0;
 }
 
@@ -95,6 +104,7 @@ int main() {
     bmw::expected = 0;                           // the page itself shows no CDS property: the service reads the rpm
     page_runtime::OptionPages::poster() = &sidePost;
     write("gear-now", "8\n");                    // from before iDrive's restart
+    write("mode-now", "4\n");
     write("area2", "1\n");
     write("nav", "1\n");
     bmw::IDispatcher dispatcher;
@@ -103,35 +113,41 @@ int main() {
     HudScreen hud;
     Page page(dispatcher, "test", bundle, bundle, hud);
     assert(page.start());
-    assert(access("gear-now", F_OK) != 0 && access("area2", F_OK) != 0 && access("nav", F_OK) != 0);
+    assert(access("gear-now", F_OK) != 0 && access("mode-now", F_OK) != 0 && access("area2", F_OK) != 0 && access("nav", F_OK) != 0);
     // the HUD rpm off: nothing is asked of iDrive
     for (unsigned i = 0; i < 100; ++i) usleep(2000);
     assert(!side.load() && !bmw::subscriptions);
-    // on: the gear, asked for once without the page being shown, goes to the service's file at each change. The engine
-    // speed is asked for too, so that the car sends it on MOST
+    // on: gear and driving mode, asked for from start without the page being shown, go to the service's files at each
+    // change. The engine speed is asked for too, so that the car sends it on MOST
     write("draw", "1\n");
-    bmw::expected = 2;
+    bmw::expected = 3;
     runSide();
     unlink("draw");
-    // the gear that stands is asked for until it is known: iDrive tells changes only
-    assert(bmw::properties[0].gets == 1);
+    // the gear and driving mode that stand are asked for until known: iDrive tells changes only
+    assert(bmw::properties[0].gets == 1 && bmw::properties[1].gets == 1);
     runSide();
-    assert(bmw::properties[0].gets == 2 && !bmw::properties[1].gets);
-    assert(bmw::subscriptions == 2 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
-    assert(!strcmp(bmw::properties[1].name, "engine.RPMSpeed") && bmw::properties[1].interval_ms == 500);
+    assert(bmw::properties[0].gets == 2 && bmw::properties[1].gets == 2 && !bmw::properties[2].gets);
+    assert(bmw::subscriptions == 3 && !strcmp(bmw::properties[0].name, "driving.gear") && !bmw::properties[0].interval_ms);
+    assert(!strcmp(bmw::properties[1].name, "driving.mode") && !bmw::properties[1].interval_ms);
+    assert(!strcmp(bmw::properties[2].name, "engine.RPMSpeed") && bmw::properties[2].interval_ms == 500);
     static const unsigned short speed[] = {'{','"','R','P','M','S','p','e','e','d','"',':','7','8','0','}',0};
-    assert(bmw::properties[1].handler.function(bmw::properties[1].handler.object, bmw::BasicString<unsigned short>(speed)));
+    assert(bmw::properties[2].handler.function(bmw::properties[2].handler.object, bmw::BasicString<unsigned short>(speed)));
     static const unsigned short third[] = {'{','"','g','e','a','r','"',':','7','}',0};
     static const unsigned short sixth[] = {'{','"','g','e','a','r','"',':','1','0','}',0};
+    static const unsigned short sportMode[] = {'{','"','m','o','d','e','"',':','4','}',0};
+    static const unsigned short comfortMode[] = {'{','"','m','o','d','e','"',':','2','}',0};
     static const unsigned short error[] = {'{','}',0};
     gearIs(error, "0\n");                        // not known yet: asked again
+    modeIs(error, "0\n");
     runSide();
-    assert(bmw::properties[0].gets == 3);
+    assert(bmw::properties[0].gets == 3 && bmw::properties[1].gets == 3);
     gearIs(third, "7\n");
-    runSide();                                   // the look that was on its way: known now, no more asking
+    modeIs(sportMode, "4\n");
+    runSide();                                   // the look that was on its way: both known now, no more asking
     for (unsigned i = 0; i < 25; ++i) usleep(2000);
-    assert(!side.load() && bmw::properties[0].gets == 3);
+    assert(!side.load() && bmw::properties[0].gets == 3 && bmw::properties[1].gets == 3);
     gearIs(sixth, "10\n"); gearIs(error, "0\n");
+    modeIs(comfortMode, "2\n"); modeIs(error, "0\n");
     simulated_ms = 4100;
     bmw::setFocus(true);
     tick(4);
@@ -229,9 +245,10 @@ int main() {
     for (int confirm = 0; confirm < 3; ++confirm) for (unsigned i = 0; i < unsigned(Ids::config_lines); ++i)
         assert(HudScreen::confirmLines(confirm)[i][0] && strlen(HudScreen::confirmLines(confirm)[i]) <= 46);
     assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
-    static const struct { unsigned action; char name; } gears[] = {{Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}};
+    static const struct { unsigned action; char name; } gears[] = {
+        {Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}, {Ids::gear_d, 'D'}};
     char design[4];
-    for (unsigned i = 0; i < 3; ++i)             // each takes the last one's place
+    for (unsigned i = 0; i < 4; ++i)             // each takes the last one's place
         for (int twice = 0; twice < 2; ++twice) {   // pressed again: it stays
             bmw::pressAction(gears[i].action); runSide();
             assert(gearTicked() == gears[i].name);

@@ -37,30 +37,32 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 
 **HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
-- **Config**: the gear display (No gear, the default, or Gear A, B or C) and **Bar with confirmation**, only for a HUD
+- **Config**: the HUD layout (**No gear** (default), **Text**, **Large**, **Dial**, or **Sport**) and **Bar with confirmation**, only for a HUD
   whose bar does not move. It shows what is in use now: when the cluster takes the bar only so, it is ticked by itself.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
-- **Area test**: for a parked car, to find out where the HUD's other drawing areas are, while the engine speed is shown.
-  The first sends a picture: yellow corners, three white 1s, and below them blocks in red, white, yellow, green and blue
-  that begin at the area's left edge. The second and third show their number and a frame. The fourth draws 4 in the arrow's area and 5, 6 and 7
-  further and further left of it, in place of the drawn gear. The log has the size and the refusals of each. Untick
-  them before a route; a restart of iDrive unticks them too.
+- **Area test**: for a parked car, to test the wide picture surface (15, 16) and probe remaining HUDTerminal handles
+  while the engine speed is shown. The first sends a coloured picture (yellow corners, three white 1s, five colour
+  blocks) into 15 and 16 on Frame 1. The second sends a picture (with 2s) into 15 using the Frame 3 swap
+  (`20E 0001 0003`, restored on untick). The third runs a read-only `C04` size scan across handles `01..3F` on `82/00`
+  plus `15` on `82/02`. The fourth probes area 15 with `x = -80` in format `01` (4s) and headered format `81`. The log
+  has the sizes, timings and refusals of each. Untick them before a route; a restart of iDrive unticks them too.
 - **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
   listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
   three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left
   out. While driving, let a passenger note the time and the new limit at each change of the sign. `save-logs` fetches it.
   A restart of iDrive unticks it.
 
-![Drawing of the three designs: A with D4 on a line above the rpm, B with a large 4 right of the rpm, C with the 4 in a round rpm dial right of the rpm](../../docs/images/hud-gear-designs.png)
+![Drawing of the four HUD options: Text with D4 on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, Sport with a bent rev band, the 4 and the driving mode](../../docs/images/hud-gear-designs.png)
 
 *A drawing after photos of an F15's HUD at night, not a photo itself. Place, size and colour can differ in a car.*
 
-| Design | Shows |
-|---|---|
-| Gear A | the gear as text ("D4") on the line above the rpm, where navigation shows the street |
-| Gear B | the gear number drawn where the navigation arrow stands, the rpm as before |
-| Gear C | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
+| Layout | File value | Shows |
+|---|---|---|
+| Text | `A` | the gear as text ("D4") on the line above the rpm, where navigation shows the street |
+| Large | `B` | the gear number drawn where the navigation arrow stands, the rpm as before |
+| Dial | `C` | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
+| Sport | `D` | an M-style bent rev band with scale numbers, large gear, and live driving mode (`driving.mode`, hidden when unknown) in the arrow's place; BMW's bar and rpm texts are hidden meanwhile |
 
 D, S and M cannot be told apart.
 
@@ -115,12 +117,13 @@ When a route starts, its fields are hidden after 3 s, and only if nobody else dr
 
 **Draw guard.** The startup guard only proves the app's start, so drawing proves itself too: `draw-attempt` is written
 before the first command, and `draw-proven` after 2 minutes of drawing. If the head unit or the car goes off before
-that, the HUD rpm is off at the next start; switch it on again for one more try. Gear B and Gear C have a guard of
-their own that works the same way. If `draw-attempt` cannot be written, nothing is drawn and the HUD rpm is switched off.
+that, the HUD rpm is off at the next start; switch it on again for one more try. Large (B), Dial (C) and Sport (D)
+each have a guard of their own that works the same way (`gear-`, `dial-` and `sport-attempt`). If `draw-attempt` cannot be written, nothing is drawn and the HUD rpm is switched off.
 
-**The dial (Gear C)** has 12 segments up to Bar max rpm. It is redrawn only when a segment or the gear changes and the
-send queue is empty, up to about twice a second. If the cluster refuses its shapes twice, the bar comes back until the
-HUD rpm is switched off and on again, or the next start.
+**Dial (C) and Sport (D).** Dial has 12 segments and Sport has 20 fill steps up to Bar max rpm. Both are redrawn only
+when the step or the gear changes and the send queue is empty: Dial up to about twice a second, Sport about once. If the cluster refuses their
+shapes twice, BMW's bar (and rpm text for Sport) comes back until the HUD rpm is switched off and on again, or the next
+start.
 
 ## Reading the log
 
@@ -160,7 +163,7 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 
 | File | What |
 |---|---|
-| `hud.hpp`, `dial.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
+| `hud.hpp`, `dial.hpp`, `sport.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
 | `draw_guard.hpp` | the draw guard |
 | `area_test.hpp` | what HUD settings > Area test draws |
 | `picture.hpp` | a picture in the cluster's format, and the one Area test 1 sends |

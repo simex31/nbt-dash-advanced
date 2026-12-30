@@ -94,11 +94,15 @@ class Both(unittest.TestCase):
         self.act("hud-on", self.hud_car)
         Path(self.hud.home, "draw-proven").write_text("1\n")
         Path(self.hud.home, "draw-attempt.tmp").write_text("1\n")
+        Path(self.hud.home, "sport-proven").write_text("1\n")         # each layout's too
+        Path(self.hud.home, "sport-attempt").write_text("1\n")
         self.act("install", self.hud_car, self.hud_build)
         self.assertTrue(Path(self.hud.home, "draw").exists())
         self.assertFalse(Path(self.hud.home, "draw-proven").exists() or Path(self.hud.home, "draw-attempt.tmp").exists())
+        self.assertFalse(Path(self.hud.home, "sport-proven").exists() or Path(self.hud.home, "sport-attempt").exists())
         # the switch, an options file and the draw guard's marks are the app's own: uninstall removes them
         Path(self.hud.home, "draw-attempt").write_text("1\n")
+        Path(self.hud.home, "sport-attempt").write_text("1\n")
         Path(self.hud.home, "options").write_text("--get-rpm\n")
         Path(self.hud.home, "gear").write_text("B\n")
         Path(self.hud.home, "bar-4000").write_text("1\n")

@@ -119,7 +119,8 @@ NBT_HUD = App("nbt-hud", "NBT HUD", "NbtHud", "nbthud", "disable_nbthud.txt",
                      "'hud-on' here.",
                      "The first time it draws, keep the engine running for 2 minutes: a drawing that ends sooner (the "
                      "head unit going down, or the car switched off) switches the HUD rpm off again at the next start."],
-              proofs=("draw-attempt", "draw-proven", "gear-attempt", "gear-proven", "dial-attempt", "dial-proven"))
+              proofs=("draw-attempt", "draw-proven", "gear-attempt", "gear-proven", "dial-attempt", "dial-proven",
+                      "sport-attempt", "sport-proven"))
 APPS = {a.key: a for a in (NBT_DASH, NBT_HUD)}
 
 
@@ -1095,8 +1096,9 @@ def unproven(car):
     for app in APPS.values():
         home = posixpath.join(car.l.plugins, app.folder)
         for title, attempt, proven in ((app.title, "attempt", "proven"), (app.title + "'s HUD rpm", "draw-attempt", "draw-proven"),
-                                       (app.title + "'s Gear B", "gear-attempt", "gear-proven"),
-                                       (app.title + "'s Gear C", "dial-attempt", "dial-proven")):
+                                       (app.title + "'s Large gear", "gear-attempt", "gear-proven"),
+                                       (app.title + "'s Dial", "dial-attempt", "dial-proven"),
+                                       (app.title + "'s Sport", "sport-attempt", "sport-proven")):
             if attempt != "attempt" and attempt not in app.proofs:   # this app has no such proof: nothing to ask
                 continue
             if car.test("-e", posixpath.join(home, attempt)) and not car.test("-e", posixpath.join(home, proven)):

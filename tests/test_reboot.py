@@ -125,6 +125,12 @@ class Reboot(unittest.TestCase):
                                    "/fs/ram3/nbt-aa-slot/unproven"))
         self.assertIn("NOT YET PROVEN: NBT Dash, CarPlay's running version.", self.asked[0])
 
+    def test_warns_about_each_hud_layout_on_its_own(self):
+        hud = nbtdash.Layout(app=nbtdash.NBT_HUD).home
+        self.reboot(self.installed(nbtdash.NBT_HUD, hud + "/gear-attempt", hud + "/dial-attempt", hud + "/dial-proven",
+                                   hud + "/sport-attempt"))
+        self.assertIn("NOT YET PROVEN: NBT HUD's Large gear, NBT HUD's Sport.", self.asked[0])
+
     def test_through_the_gateway_without_ssh_or_without_nbt_reset(self):
         for unit in (None, HeadUnit()):
             gateway = Gateway([struct.pack(">IH", 4, 2) + HARD_RESET[6:],              # its acknowledgement

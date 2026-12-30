@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.6.0](../../releases/tag/v0.6.0). NBT Dash 0.2.0 and NBT HUD
+> **Status: pre-release.** The current release is [0.7.0](../../releases/tag/v0.7.0). NBT Dash 0.2.0 and NBT HUD
 > 0.5.3 have run in one car, a 2014 X5 30d (F15); what later versions add has not been tried in a car. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
@@ -53,7 +53,17 @@ values and fault codes are made up.
 
 ![The head-up display of an F15: 690 rpm with its bar above the speed](docs/images/car-hud-f15.jpg)
 
-*In the car, engine idling.*
+*In the car, engine idling, without a gear.*
+
+**HUD options**, chosen on the page under HUD settings > Config:
+
+![Drawing of the four HUD options: Text with D4 on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, Sport with a bent rev band, the 4 and the driving mode](docs/images/hud-gear-designs.png)
+
+*A drawing. Place, size and colours can differ in a car.*
+
+![Illustration of Sport over the road: the speed limit, 68 km/h, the rev band at 3000 rpm, gear 3 and SPORT+](docs/images/hud-sport.webp)
+
+*Illustration of Sport, the newest option. It has not been tried in a car yet.*
 
 | Off, as after a fresh install | Showing the engine speed * |
 |---|---|

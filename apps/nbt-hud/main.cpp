@@ -244,6 +244,15 @@ int gearNumber() {
     close(fd);
     return n > 0 ? atoi(b) : 0;
 }
+// iDrive's driving.mode as the plugin last wrote it, 0 when it did not yet
+int driveModeNumber() {
+    const int fd = open(RAM3_NBTHUD_MODE, O_RDONLY);
+    if (fd < 0) return 0;
+    char b[8] = {0};
+    const ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    return n > 0 ? atoi(b) : 0;
+}
 bool phoneGuides() { return guides(kNavState[0]) || guides(kNavState[1]); }
 
 void writeStatus(const std::string& s) {
@@ -335,6 +344,9 @@ int main(int argc, char** argv) {
     const hud::DrawPaths dialPaths = {NBTHUD_HOME, NBTHUD_GEAR, NBTHUD_DIAL_ATTEMPT, NBTHUD_DIAL_ATTEMPT ".tmp",
                                       NBTHUD_DIAL_PROVEN, NBTHUD_DIAL_PROVEN ".tmp"};
     hud::DrawGuard dialGuard(dialPaths);
+    const hud::DrawPaths sportPaths = {NBTHUD_HOME, NBTHUD_GEAR, NBTHUD_SPORT_ATTEMPT, NBTHUD_SPORT_ATTEMPT ".tmp",
+                                       NBTHUD_SPORT_PROVEN, NBTHUD_SPORT_PROVEN ".tmp"};
+    hud::DrawGuard sportGuard(sportPaths);
     if (service) {
         // before the draw file is read: a drawing the head unit did not survive switches the HUD rpm off
         const hud::DrawGuard::Start start = guard.start();
@@ -350,11 +362,14 @@ int main(int argc, char** argv) {
         if (design || page_guard::absent(NBTHUD_GEAR)) {      // a choice that cannot be read leaves the marks
             if (design != 'B') unlink(NBTHUD_GEAR_ATTEMPT);   // not drawn any more: nothing to switch off
             if (design != 'C') unlink(NBTHUD_DIAL_ATTEMPT);
+            if (design != 'D') unlink(NBTHUD_SPORT_ATTEMPT);
         }
         if (dialGuard.start() == hud::DrawGuard::kTripped)
-            log.line("draw guard: the rpm dial ended within 2 minutes: Gear C switched off. Tick it again for one more try");
+            log.line("draw guard: the rpm dial ended within 2 minutes: Dial switched off. Tick it again for one more try");
+        if (sportGuard.start() == hud::DrawGuard::kTripped)
+            log.line("draw guard: Sport ended within 2 minutes: Sport switched off. Tick it again for one more try");
         if (gearGuard.start() == hud::DrawGuard::kTripped)
-            log.line("draw guard: the drawn gear ended within 2 minutes: Gear B switched off. Tick it again for one more try");
+            log.line("draw guard: the drawn gear ended within 2 minutes: Large switched off. Tick it again for one more try");
     }
     if (service) {
         std::string text;
@@ -381,7 +396,7 @@ int main(int argc, char** argv) {
     }
     QueueSink out;
     hud::App app(o, out, log);
-    if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); }
+    if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); app.setSportGuard(&sportGuard); }
     const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
     long long lastFiles = -1, lastGear = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
     most::LinkState shownLink = most::kDetached;
@@ -435,9 +450,8 @@ int main(int argc, char** argv) {
         if (lastFiles < 0 || now - lastFiles >= 500) {
             lastFiles = now;
             app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
-            static const char* const areas[hud::kTestAreas] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3"};
-            for (int i = 0; i < hud::kTestAreas; ++i) app.setTest(i, exists(areas[i]));
-            app.setLeftTest(exists(RAM3_NBTHUD_AREA "4"));
+            static const char* const areas[hud::kTestCount] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3", RAM3_NBTHUD_AREA "4"};
+            for (int i = 0; i < hud::kTestCount; ++i) app.setTest(i, exists(areas[i]));
             const bool nav = exists(RAM3_NBTHUD_NAV);
             if (nav != navLog.on()) {
                 log.line(nav ? "navigation log: ticked (nbthud-nav.log)" : "navigation log: unticked");
@@ -445,7 +459,7 @@ int main(int argc, char** argv) {
                 hear(nav);
             }
             const char design = firstChar(NBTHUD_GEAR);
-            app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
+            app.setGear(design == 'A' || design == 'B' || design == 'C' || design == 'D' ? design : 0);
             std::string full;
             if (!readLine(NBTHUD_BAR_RPM, full)) full.clear();
             if (!rpmByHand) app.setMaxRpm(hud::barRpm(full.c_str(), o.maxRpm));
@@ -463,7 +477,7 @@ int main(int argc, char** argv) {
         if (!stopWhy && qFull) stopWhy = "the send queue was full";   // at once: a command is already lost
         // as often as nbt_cluster looks, so no gear is drawn over a route's first arrow
         if (listening && (lastGear < 0 || now - lastGear >= 100)) {
-            lastGear = now; w.gear = gearNumber();
+            lastGear = now; w.gear = gearNumber(); w.driveMode = driveModeNumber();
             const bool fresh = phoneGuides();
             w.navActive = navSeen.take(fresh, (long long)time(NULL), now);
         }
@@ -476,8 +490,9 @@ int main(int argc, char** argv) {
             unlink(NBTHUD_DRAW);   // flash that took no mark may not take this either: off for now all the same
             app.setDraw(false);
         }
-        // switched off: once the fields are hidden and those commands are out, nothing is taken in any more
-        if (service && listening && !app.drawing() && !stopWhy && !out.waiting()) {
+        // switched off: once the fields are hidden and those commands are out, nothing is taken in any more. Area test 2's
+        // swap is undone first, which has to wait for the link or iDrive when they are down
+        if (service && listening && !app.drawing() && !stopWhy && !out.waiting() && !app.frameSwapped()) {
             listening = false;
             takeIn(false);
             log.line("off: no messages are taken in");
@@ -488,6 +503,8 @@ int main(int argc, char** argv) {
             log.line("draw guard: 2 minutes of the drawn gear, proven for this install");
         if (service && dialGuard.tick(app.dialDrawn(), now))
             log.line("draw guard: 2 minutes of the rpm dial, proven for this install");
+        if (service && sportGuard.tick(app.sportDrawn(), now))
+            log.line("draw guard: 2 minutes of Sport, proven for this install");
         if (lastStatus < 0 || now - lastStatus >= 2000 || app.code() != shownCode || app.confirm() != shownConfirm) {   // the page shows a change at once
             lastStatus = now;
             shownCode = app.code(); shownConfirm = app.confirm();
