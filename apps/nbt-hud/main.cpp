@@ -316,6 +316,7 @@ int main(int argc, char** argv) {
     // the MOST client prints a line per message: never into a log or a terminal
     const int sink = open("/dev/null", O_WRONLY);
     if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0) return 3;
+    if (sink != STDOUT_FILENO) close(sink);
     FileLog log(kLogFile);
     FileLog navFile(RAM3_NBTHUD_NAV_LOG);
     static hud::NavLogOf<FileLog> navLog(navFile);
@@ -346,8 +347,10 @@ int main(int argc, char** argv) {
     }
     if (service) {
         const char design = firstChar(NBTHUD_GEAR);
-        if (design != 'B') unlink(NBTHUD_GEAR_ATTEMPT);   // not drawn any more: nothing to switch off
-        if (design != 'C') unlink(NBTHUD_DIAL_ATTEMPT);
+        if (design || page_guard::absent(NBTHUD_GEAR)) {      // a choice that cannot be read leaves the marks
+            if (design != 'B') unlink(NBTHUD_GEAR_ATTEMPT);   // not drawn any more: nothing to switch off
+            if (design != 'C') unlink(NBTHUD_DIAL_ATTEMPT);
+        }
         if (dialGuard.start() == hud::DrawGuard::kTripped)
             log.line("draw guard: the rpm dial ended within 2 minutes: Gear C switched off. Tick it again for one more try");
         if (gearGuard.start() == hud::DrawGuard::kTripped)
@@ -388,6 +391,9 @@ int main(int argc, char** argv) {
     bool opened = false, listening = false;
     long long settled = 0;             // when a switch on has listened long enough to draw
     int shownCode = -1, shownConfirm = -1;
+    hud::NavSeen navSeen;
+    bool rpmByHand = false;            // --max-rpm on a run by hand goes before the page's choice
+    for (int i = 1; !service && i < argc; ++i) if (!strcmp(argv[i], "--max-rpm")) rpmByHand = true;
     for (;;) {
         const long long now = nowMs();
         if (service && (lastFiles < 0 || now - lastFiles >= 500)) app.setDraw(exists(NBTHUD_DRAW));
@@ -442,7 +448,7 @@ int main(int argc, char** argv) {
             app.setGear(design == 'A' || design == 'B' || design == 'C' ? design : 0);
             std::string full;
             if (!readLine(NBTHUD_BAR_RPM, full)) full.clear();
-            app.setMaxRpm(hud::barRpm(full.c_str(), o.maxRpm));
+            if (!rpmByHand) app.setMaxRpm(hud::barRpm(full.c_str(), o.maxRpm));
             w.hmiDown = exists(kHmiDown[0]) || exists(kHmiDown[1]);
             if (!stopWhy) {
                 if (g_signal) stopWhy = "a signal";
@@ -452,15 +458,24 @@ int main(int argc, char** argv) {
                 else if (service && (exists(kDisabled) || !exists(kArmed))) stopWhy = "the app was switched off";
                 else if (service && getppid() != parent) stopWhy = "iDrive went away";
                 else if (sending && now - sending > 5000) stopWhy = "a MOST send hung for 5 s";
-                else if (qFull) stopWhy = "the send queue was full";
             }
         }
+        if (!stopWhy && qFull) stopWhy = "the send queue was full";   // at once: a command is already lost
         // as often as nbt_cluster looks, so no gear is drawn over a route's first arrow
-        if (listening && (lastGear < 0 || now - lastGear >= 100)) { lastGear = now; w.gear = gearNumber(); w.navActive = phoneGuides(); }
+        if (listening && (lastGear < 0 || now - lastGear >= 100)) {
+            lastGear = now; w.gear = gearNumber();
+            const bool fresh = phoneGuides();
+            w.navActive = navSeen.take(fresh, (long long)time(NULL), now);
+        }
         w.stop = stopWhy != 0;
         // a full queue took no more: without room the last rpm would stay in the HUD. Hidden already: those go out
         if (stopWhy && qFull && app.shown()) dropWaiting();
         app.step(w, now);
+        // no mark, no drawing: the switch goes too, so the page does not stay ticked beside "Off"; ticked again, one more try
+        if (service && app.guardFailed() && app.drawing()) {
+            unlink(NBTHUD_DRAW);   // flash that took no mark may not take this either: off for now all the same
+            app.setDraw(false);
+        }
         // switched off: once the fields are hidden and those commands are out, nothing is taken in any more
         if (service && listening && !app.drawing() && !stopWhy && !out.waiting()) {
             listening = false;

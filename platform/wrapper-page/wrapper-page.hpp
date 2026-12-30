@@ -21,6 +21,8 @@ template<class Shown> bmw::PluginApp* create(bmw::IDispatcher& dispatcher, const
     void* memory = malloc(sizeof(Plugin<Shown>));
     Plugin<Shown>* plugin = memory ? new (memory) Plugin<Shown>(dispatcher, name, params, cfg) : 0;
     if (!plugin || !plugin->page.start()) {
+        // the handlers are registered already; stop() is not called on a page that did not start
+        if (plugin) plugin->page.abandon();
         note("startup failed");
         return 0;
     }

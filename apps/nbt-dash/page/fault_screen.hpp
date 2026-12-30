@@ -30,8 +30,10 @@ struct FaultIds {
 class FaultScreen {
 public:
     explicit FaultScreen(const char* record)
-        : record_path_(record), page_(0), clock_(wake, this), show_(*this, kShow), fill_(*this, kFill),
-          detail_(*this, kDetail), due_(0), row_(-1), closing_(false), opened_(0) {
+        : record_path_(record), page_(0), clock_(wake, this), show_(*this, kShow, kShow), fill_(*this, kFill, kFill),
+          detail_(*this, kDetail, kDetail),
+          showSpare_(*this, kShow, kShow << kSpare), fillSpare_(*this, kFill, kFill << kSpare),
+          detailSpare_(*this, kDetail, kDetail << kSpare), due_(0), posted_(0), row_(-1), closing_(false), opened_(0) {
         pthread_mutex_init(&lock_, 0);
         record_[0] = 0;
     }
@@ -71,19 +73,25 @@ private:
     static void postToPage(bmw::PluginApp& page, bmw::Runnable* task) { page.post(task, 0); }
     class Task : public bmw::Runnable {
     public:
-        Task(FaultScreen& screen, Job job) : screen_(screen), job_(job) {}
-        void run() { screen_.work(job_); }
+        Task(FaultScreen& screen, Job job, unsigned bit) : screen_(screen), job_(job), bit_(bit) {}
+        void run() { screen_.work(job_, bit_); }
     private:
         FaultScreen& screen_;
         Job job_;
+        unsigned bit_;   // in posted_
     };
 
     const char* record_path_;
     bmw::PluginApp* page_;
     page_runtime::Wakeup clock_;
     Task show_, fill_, detail_;
+    // one stamped before the clock was set back waits in the queue: after kStrandedMs its spare passes it
+    Task showSpare_, fillSpare_, detailSpare_;
+    enum { kSpare = 3, kStrandedMs = 1000 };
+    uint64_t postedAt_[3];
     pthread_mutex_t lock_;
     unsigned due_;
+    unsigned posted_;   // the tasks in the dispatcher's queue: none is queued twice
     int row_;
     bool closing_;
     unsigned opened_;
@@ -103,12 +111,27 @@ private:
     static void wake(void* context, unsigned) {
         FaultScreen& s = *static_cast<FaultScreen*>(context);
         pthread_mutex_lock(&s.lock_);
-        const unsigned jobs = s.closing_ ? 0 : s.due_;
-        s.due_ = 0;
+        const uint64_t now = page_runtime::now_ms();
+        Task* tasks[3] = {0, 0, 0};
+        Task* const first[3] = {&s.show_, &s.fill_, &s.detail_};
+        Task* const spare[3] = {&s.showSpare_, &s.fillSpare_, &s.detailSpare_};
+        for (unsigned i = 0; i < 3; ++i) {
+            const unsigned job = 1u << i;
+            if (s.closing_ || !(s.due_ & job)) continue;
+            if (!(s.posted_ & job)) {
+                tasks[i] = first[i];
+                s.posted_ |= job;
+                s.postedAt_[i] = now;
+            } else if (!(s.posted_ & (job << kSpare)) && now - s.postedAt_[i] >= kStrandedMs) {
+                tasks[i] = spare[i];
+                s.posted_ |= job << kSpare;
+            } else {
+                continue;
+            }
+            s.due_ &= ~job;
+        }
         pthread_mutex_unlock(&s.lock_);
-        if (jobs & kShow) poster()(*s.page_, &s.show_);
-        if (jobs & kFill) poster()(*s.page_, &s.fill_);
-        if (jobs & kDetail) poster()(*s.page_, &s.detail_);
+        for (unsigned i = 0; i < 3; ++i) if (tasks[i]) poster()(*s.page_, tasks[i]);
     }
 
     static bool onList(void* context, const bmw::Parcel& parcel) {
@@ -139,10 +162,12 @@ private:
     }
 
     // on the dispatcher
-    void work(Job job) {
+    void work(Job job, unsigned bit) {
         pthread_mutex_lock(&lock_);
         const bool closing = closing_;
         const int row = row_;
+        posted_ &= ~bit;
+        due_ &= ~unsigned(job);   // this run sees all that was asked so far
         pthread_mutex_unlock(&lock_);
         if (closing) return;
         if (job == kShow) {

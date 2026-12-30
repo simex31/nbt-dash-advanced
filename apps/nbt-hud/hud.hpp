@@ -145,16 +145,42 @@ inline bool parseOptionLine(const std::string& text, Options& o, std::string& wh
         if (words[i] == "--draw" || words[i] == "--minutes") { why = "the options file may not hold " + words[i]; return false; }
         argv.push_back(&words[i][0]);
     }
-    return parseOptions(int(argv.size()), &argv[0], o, why);
+    Options parsed = o;                        // a line with a mistake changes nothing
+    if (!parseOptions(int(argv.size()), &argv[0], parsed, why)) return false;
+    o = parsed;
+    return true;
 }
+
+// ---- the phone's guidance -------------------------------------------------------------------------------------------
+
+// The wall clock can be set back an hour (docs/FINDINGS.md), and nav.state's age says nothing then until its writer's
+// next refresh, up to 5 s later: guidance seen just before is held that long
+class NavSeen {
+public:
+    enum { kBackS = 5, kHoldMs = 6000 };
+    NavSeen() : wall_(0), back_(-1), was_(false) {}
+    // fresh: what nav.state says by the wall clock; wall in s, now monotonic in ms
+    bool take(bool fresh, long long wall, long long now) {
+        if (wall_ && wall < wall_ - kBackS) back_ = now;
+        wall_ = wall;
+        if (fresh && back_ != now) back_ = -1;   // the writer has refreshed: an end from now on is one
+        if (!fresh && was_ && back_ >= 0 && now - back_ < kHoldMs) return true;
+        was_ = fresh;
+        return fresh;
+    }
+private:
+    long long wall_, back_;
+    bool was_;
+};
 
 // ---- the Vehicle block: EngineSpeed2 and what else is there ---------------------------------------------------------
 
-// Every Status of 05/00 arrives once per receiver (nbt-aacp motion_feed.hpp): a kind is counted only for the receiver
-// it was first heard for, so the rate is the car's, not the number of listeners.
+// Every Status of 05/00 arrives once per receiver (nbt-aacp motion_feed.hpp): a kind is counted only for one receiver,
+// so the rate is the car's, not the number of listeners. That is the one it was first heard for, until nothing came for
+// it for half a second and another still gets it.
 class VehicleFeed {
 public:
-    enum { kKinds = 64, kWindowMs = 10000 };
+    enum { kKinds = 64, kWindowMs = 10000, kRelockMs = 500 };
 
     VehicleFeed() : n_(0), others_(0), rpm_(-1), rpmMs_(-1), rpmCount_(0), rpmBad_(0), rpmSrc_(0), winStart_(-1),
                     winRpm_(0), winMin_(-1), winMax_(-1) {}
@@ -175,7 +201,11 @@ public:
                      unsigned(m.data.size()), hex, m.fkt == kEngineSpeed2 ? "(EngineSpeed2)" : "");
             log.line(line);
         }
-        if (m.dst != k->dst) return;               // the same message for another receiver
+        else if (m.dst != k->dst) {
+            if (now - k->ms < kRelockMs) return;   // the same message for another receiver
+            k->dst = m.dst;                        // the one counted so far gets it no more
+        }
+        k->ms = now;
         ++k->count; ++k->window;
         if (m.fkt != kEngineSpeed2) return;
         int rpm = 0;
@@ -232,7 +262,7 @@ public:
     uint16_t sender() const { return rpmSrc_ ? rpmSrc_ : (n_ ? kinds_[0].src : 0); }
 
 private:
-    struct Kind { uint16_t fkt, src, dst; unsigned count, window; };
+    struct Kind { uint16_t fkt, src, dst; unsigned count, window; long long ms; };
     Kind* find(uint16_t fkt) { for (int i = 0; i < n_; ++i) if (kinds_[i].fkt == fkt) return &kinds_[i]; return 0; }
 
     Kind kinds_[kKinds];
@@ -283,7 +313,8 @@ public:
         p.fkt = m.fkt; p.inst0 = m.data.size() > 0 ? m.data[0] : 0; p.inst1 = m.data.size() > 1 ? m.data[1] : 0;
         p.ms = now; p.used = false; p.valid = true;
         p.start = m.op == kOpStart;
-        if (m.fkt == 0x227) barForm(m.op == kOpStart);
+        // with the bar hidden only the shapes say that drawings go out as a Start
+        if (m.fkt == 0x227 || (isShape(m.fkt) && p.start)) barForm(p.start);
         if (p.start && isShape(m.fkt) && firstShapeMs_ < 0) firstShapeMs_ = now;
     }
 
@@ -307,13 +338,14 @@ public:
             char line[120];
             snprintf(line, sizeof line, "the cluster does not take our %03X without confirmation: with confirmation from now on", m.fkt);
             log.line(line);
+            barForm(false);    // errors still to come for what went out as a Start say nothing more
         }
         // a bar or a drawn gear sent as a Start asks for no answer: an error is said once, not five times a second
         if (barStarts_ && (m.fkt == 0x227 || m.fkt == 0x21D || m.fkt == 0x20E) && (m.op == kOpErrorAck || m.op == kOpError)) {
-            const bool ours = match(m, now, true);
-            if (m.op == kOpErrorAck && !ours) return;
+            if (!match(m, now, true)) return;                  // somebody else's
             ++errors_;
-            if (ours && isShape(m.fkt)) ++shapeErrors_;
+            // "no such operation" is about the form, not the shape: it must not switch the dial off
+            if (isShape(m.fkt) && !(m.op == kOpError && byteAt(m, 0) == kNoSuchOp)) ++shapeErrors_;
             if (barErrorSaid_) return;
             barErrorSaid_ = true;
             char line[140];
@@ -356,10 +388,15 @@ public:
             return;
         }
         if (m.op != kOpResultAck) return;
-        // the same answer twice within 100 ms is one answer heard by two receivers, not a second drawing
-        if (now - lastAnswerMs_ < 100 && m.fkt == lastAnswer_.fkt && m.data == lastAnswer_.data) return;
-        lastAnswer_ = m; lastAnswerMs_ = now;
+        // the same answer twice within 100 ms is one answer heard by two receivers, not a second drawing. To the same
+        // receiver it can be a second command's (a text in UTF-16, then in Latin-1): taken if one still waits
+        const bool again = now - lastAnswerMs_ < 100 && m.fkt == lastAnswer_.fkt && m.data == lastAnswer_.data;
+        if (again && m.dst != lastAnswer_.dst) return;
+        if (!again) { lastAnswer_ = m; lastAnswerMs_ = now; }
         if (match(m, now)) {
+            lastAnswerMs_ = now;                  // its copy for another receiver counts from here
+            // nbt_cluster hears these answers too, and takes them for the iDrive navigation's
+            if (m.fkt == 0x227 || isShape(m.fkt)) ourDrawing(now);
             if (test >= 0) {
                 ++testAcks_[test];
                 if (m.fkt == kImageGetSize) heardSize(m, log);
@@ -373,11 +410,11 @@ public:
             }
             ++acks_; streak_ = 0; lastAckMs_ = now;
             if (isShape(m.fkt)) ++shapeAcks_;
-            if (m.fkt == 0x227) ourBar(now);
             if (m.fkt == 0x227 && barStarts_ && ++barConfirmed_ == 10)   // a few may be nbt_cluster's own bars
                 log.line("the cluster confirms the bar although not asked: the arrows may still come 20 s late");
             return;
         }
+        if (again) return;
         const bool drawing = m.fkt == 0x21D || m.fkt == 0x20E || m.fkt == 0xC06 || m.fkt == 0x227 || m.fkt == 0xC09 ||
                              m.fkt == kAddPicture;
         if (!drawing) return;
@@ -396,11 +433,13 @@ public:
     // two foreign drawings since then: one alone may be a stray result
     bool othersDrewSince(long long since) const { return drewBeforeMs_ >= 0 && drewBeforeMs_ >= since; }
     bool othersDrewOnceSince(long long since) const { return drewMs_ >= 0 && drewMs_ >= since; }
-    // nbt_cluster takes our bar for the iDrive navigation and draws nothing for 20 s (its onMsg: four within its 3 s
+    // nbt_cluster takes our bar and shapes for the iDrive navigation and draws nothing for 20 s (its onMsg: four within its 3 s
     // window). Where its windows begin is not known: seven within 3 s put four into one of them. 1 s to spare
     bool arrowsWait(long long now) const { return waitsFrom_ >= 0 && now + 1000 < waitsFrom_ + kYieldMs; }
     // the phone's route is over: its arrows were the others, no 20 s more for them
     void forgetOthers() { yieldUntil_ = 0; burstStart_ = -1; burstCount_ = 0; }
+    // the bar and the shapes ask for a confirmation from now on, also while the hidden bar is not sent
+    void confirmationAsked() { barForm(false); }
     bool refused() const { return streak_ >= unsigned(kRefuseAfter); }
     void forgetRefusals() { streak_ = 0; }
     // iDrive's navigation drew in the last 30 min (its route may still run, quiet on a long road)
@@ -454,7 +493,7 @@ private:
         if (starts == barStarts_) return;
         barStarts_ = starts; barErrorSaid_ = false; barConfirmed_ = 0;
     }
-    void ourBar(long long now) {
+    void ourDrawing(long long now) {
         barMs_[bars_++ % kBars] = now;
         const long long oldest = barMs_[bars_ % kBars];
         if (bars_ >= unsigned(kBars) && now - oldest <= kBurstMs) waitsFrom_ = oldest;
@@ -476,10 +515,12 @@ private:
     bool match(const In& m, long long now, bool error = false) {
         const bool silent = !error && isShape(m.fkt) && shapesConfirmed_ < unsigned(kConfirms) && firstShapeMs_ >= 0 &&
                             now - firstShapeMs_ >= kSilentMs;
+        // an Error answers a Start (a StartResultAck gets an ErrorAck), and holds an error code where others name the area
+        const bool toStart = m.op == kOpError;
         for (unsigned i = 0; i < kPend; ++i) {
-            Pending& p = pend_[i];
+            Pending& p = pend_[(next_ + i) % kPend];     // the oldest first
             if (!p.valid || p.used || p.fkt != m.fkt || now - p.ms >= matchMs(p) || (silent && p.start)) continue;
-            if (m.data.size() >= 2 && (m.data[0] != p.inst0 || m.data[1] != p.inst1)) continue;
+            if (toStart ? !p.start : m.data.size() >= 2 && (m.data[0] != p.inst0 || m.data[1] != p.inst1)) continue;
             p.used = true; matchedMs_ = p.ms;
             if (p.start && !error && isShape(m.fkt)) ++shapesConfirmed_;
             return true;
@@ -498,7 +539,7 @@ private:
     In lastAnswer_;
     long long lastAnswerMs_;
     long long drewMs_, drewBeforeMs_;    // the last two foreign drawings, -1 none
-    long long barMs_[kBars];             // when the cluster answered our last bars
+    long long barMs_[kBars];             // when the cluster answered our last bars and shapes
     unsigned bars_;
     long long waitsFrom_;                // nbt_cluster keeps away for 20 s from here at least, -1 never
     bool barStarts_, barErrorSaid_;      // the bar goes out as a Start; the cluster's error to it was logged
@@ -668,6 +709,7 @@ public:
     }
     bool drawing() const { return o_.draw; }
     bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
+    bool guardFailed() const { return refused_; }   // the draw guard's mark could not be written: nothing is drawn
 
     // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
@@ -969,6 +1011,7 @@ private:
         const bool now = o_.barAck || term_.startsRefused();
         if (now == confirmed_) return;
         confirmed_ = now; shownBar_ = -1; redraw_ = drawn_ != 0;
+        if (now) term_.confirmationAsked();
     }
     // design B, without flicker: into the hidden area 04, swapped in, then the same into 05 and swapped back. It always
     // ends in 05 with 04 empty: nbt_cluster draws a route's first arrow into 04 without emptying it, swaps, and empties 05,

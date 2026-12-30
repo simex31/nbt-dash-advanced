@@ -90,7 +90,7 @@ unsigned Client::deviceId() const {
 
 bool Client::send(const Msg& msg) {
     pthread_mutex_lock(&lock_);
-    const bool up = attached_ && answered_ && clientId_ != kClientRefused;
+    const bool up = state_ == kUp;   // registered, and the comm state has not gone bad
     const uint32_t client = clientId_;
     const unsigned dev = deviceId_;
     pthread_mutex_unlock(&lock_);
@@ -103,8 +103,9 @@ bool Client::send(const Msg& msg) {
     std::vector<uint8_t> body = buildMessage(m);
     p.insert(p.end(), body.begin(), body.end());
     while (p.size() % 4) p.push_back(0);
-    printf("[MOST] TX %04X->%04X %02X/%02X fkt=%03X op=%X tx=%u var=%u/%u tag=%u len=%u\n", m.src, m.dst, m.fblock, m.inst,
-           m.fkt, m.opType, m.txType, m.varTag, m.varVal, m.hdrTag, (unsigned)m.data.size());
+    if (rawLog_)   // never a line per message otherwise: this runs for every one sent
+        printf("[MOST] TX %04X->%04X %02X/%02X fkt=%03X op=%X tx=%u var=%u/%u tag=%u len=%u\n", m.src, m.dst, m.fblock,
+               m.inst, m.fkt, m.opType, m.txType, m.varTag, m.varVal, m.hdrTag, (unsigned)m.data.size());
     int rc = 0;
     const bool sent = dsi_.sendRequest(kReqProcessMessage, p, &rc);
     if (sent && rc != 0) {
@@ -143,8 +144,10 @@ bool Client::start(const char* clientName) {
     // NBT_MOST_ROLE, NBT_MOST_MAJOR, NBT_MOST_MINOR.
     const char* role = getenv("NBT_MOST_ROLE");
     if (!role || !*role) role = "MOSTSubSystemIntel";
-    int major = getenv("NBT_MOST_MAJOR") ? atoi(getenv("NBT_MOST_MAJOR")) : 4;
-    int minor = getenv("NBT_MOST_MINOR") ? atoi(getenv("NBT_MOST_MINOR")) : 3;
+    const char* majorText = getenv("NBT_MOST_MAJOR");
+    const char* minorText = getenv("NBT_MOST_MINOR");
+    int major = majorText && *majorText ? atoi(majorText) : 4;   // set but empty: not set
+    int minor = minorText && *minorText ? atoi(minorText) : 3;
     printf("[MOST] opening %s.%s %d.%d\n", role, kServerInterface, major, minor);
     if (!dsi_.open(kServerInterface, role, major, minor)) {
         printf("[MOST] DSI open FAILED: no MOST messages for any consumer\n");
@@ -193,7 +196,7 @@ ClientStats Client::stats() const {
 }
 
 void Client::onAttached(DsiClient* c) {
-    printf("[MOST] attached to %s.%s: registering client %s\n", kServerRole, kServerInterface, name_);
+    printf("[MOST] attached to %s: registering client %s\n", kServerInterface, name_);   // the role: see "opening"
     pthread_mutex_lock(&lock_);
     attached_ = true;
     answered_ = false;
@@ -211,9 +214,12 @@ void Client::onAttached(DsiClient* c) {
 void Client::onDetached() {
     printf("[MOST] detached from the server\n");
     stage_ = 0;
+    reassembler_ = Reassembler();   // half a message from before is never finished
     pthread_mutex_lock(&lock_);
     attached_ = false;
     answered_ = false;
+    clientId_ = kClientRefused;
+    deviceId_ = 0;
     haveComm_ = false;
     commOkSeen_ = false;
     updateStateLocked();
@@ -225,26 +231,30 @@ void Client::onData(DsiClient* c, uint32_t id, const uint8_t* p, uint32_t len) {
         return;
     }
     if (infoTap_) infoTap_(id, p, len, infoTapUser_);
-    if (id == kInfoClientResponse && len >= 6) {
+    if (id == kInfoClientResponse && p && len >= 6) {
         uint32_t client = rdLe32(p);
         unsigned dev = rdLe16(p + 4);
         bool refused = client == kClientRefused;
         printf("[MOST] registered: clientId=%u deviceId=0x%04X%s\n", client, dev, refused ? "  (REGISTRATION REFUSED)" : "");
+        // Before the link is reported up: another thread may send as soon as it is, the keys must be registered by then,
+        // and the DSI stream is not used by two threads at once
+        if (!refused && stage_ < 2) {
+            c->setNotification(kAttrCommState);
+            stage_ = 2;
+            if (nKeys_ != 0) {       // the vendor client skips it too, and the server logs an error for an empty list
+                std::vector<uint16_t> keys(keys_, keys_ + nKeys_);
+                c->sendRequest(kReqRegisterDevCtrls, buildRegisterDevCtrls(client, keys));
+                printf("[MOST] registerDevCtrls sent (%d keys)\n", nKeys_);
+            }
+        }
         pthread_mutex_lock(&lock_);
         answered_ = true;
         clientId_ = client;
         deviceId_ = dev;
         updateStateLocked();
-        if (refused || stage_ >= 2) return;
-        c->setNotification(kAttrCommState);
-        stage_ = 2;
-        if (nKeys_ == 0) return;     // the vendor client skips it too, and the server logs an error for an empty list
-        std::vector<uint16_t> keys(keys_, keys_ + nKeys_);
-        c->sendRequest(kReqRegisterDevCtrls, buildRegisterDevCtrls(client, keys));
-        printf("[MOST] registerDevCtrls sent (%d keys)\n", nKeys_);
         return;
     }
-    if (id == kAttrCommState && len >= 4) {
+    if (id == kAttrCommState && p && len >= 4) {
         uint32_t v = rdLe32(p);
         pthread_mutex_lock(&lock_);
         bool changed = !haveComm_ || comm_ != v;

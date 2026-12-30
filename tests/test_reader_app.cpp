@@ -325,6 +325,32 @@ static void testHalfAwake() {
     CHECK(manual.file(manual.root + "/fs/ram3/nbtdash-reader.log").find("asking again") == std::string::npos);
 }
 
+// asking again who the units are neither makes a fault scan the screen does not ask for, nor throws away the last list
+static void testAskAgainKeepsFaults() {
+    {
+        Rig r("f15-30d");
+        r.car.units[0x12].silent = r.car.units[0x18].silent = true;
+        r.scan = 1;                                    // the fault screen opens before the ignition is on
+        CHECK(r.drive(20000) == kRunning);
+        r.scan = 0;                                    // and is left for the dashboard
+        const unsigned before = r.car.scans;
+        r.car.units[0x12].silent = r.car.units[0x18].silent = false;
+        CHECK(r.drive(45000) == kRunning);
+        CHECK(r.app->reader() && r.app->reader()->value(0).time_ms > 0);
+        CHECK(r.car.scans == before && r.app->reader()->scanDone() == 0);
+    }
+    Rig r("f15-30d");
+    r.car.units[0x12].silent = true;                   // only the gearbox: its list is read
+    r.scan = 1;
+    CHECK(r.drive(18000) == kRunning);
+    CHECK(r.file(r.paths.faults).compare(0, 5, "F1 1 ") == 0);
+    r.scan = 0;
+    const unsigned scans = r.car.scans;
+    CHECK(r.drive(60000) == kRunning);
+    CHECK(r.file(r.root + "/fs/ram3/nbtdash-reader.log").find("asking again") != std::string::npos);
+    CHECK(r.file(r.paths.faults).compare(0, 5, "F1 1 ") == 0 && r.car.scans == scans);
+}
+
 // iDrive goes down for a while (at most 10 s, or the reader leaves) just when the units are to be asked again: the
 // time nobody was asked does not count as an answer
 static void testAsleepAndPaused() {
@@ -365,6 +391,7 @@ int main() {
     testLostAnswers();
     testAsleep();
     testHalfAwake();
+    testAskAgainKeepsFaults();
     testAsleepAndPaused();
     testBadWant();
     printf("%u reader checks, %u failed\n", checks, failed);

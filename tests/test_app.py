@@ -5,6 +5,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
@@ -130,6 +131,23 @@ class AppTests(Rig):
             self.assertIsNone(nbtdash.saved_password())
         finally:
             del os.environ["NBTDASH_PASSWORD_FILE"]
+
+    def test_pip_install_reports_and_never_overrides_a_managed_python(self):
+        ran = []
+
+        def run(command, **kw):
+            ran.append(command)
+            return mock.Mock(returncode=1, stdout="no network\n")
+        with mock.patch.object(nbtdash_app.sys, "prefix", nbtdash_app.sys.base_prefix):
+            with mock.patch.object(nbtdash_app.os.path, "exists", lambda p: False):
+                self.assertEqual(nbtdash_app.pip_install(run), ["no network", "pip failed; see above."])
+            with mock.patch.object(nbtdash_app.os.path, "exists", lambda p: True):
+                self.assertIn("managed", nbtdash_app.pip_install(run)[0])
+        self.assertEqual(len(ran), 1)
+        self.assertIn("--user", ran[0])
+        with mock.patch.object(nbtdash_app.sys, "prefix", "/a/venv"):
+            nbtdash_app.pip_install(run)
+        self.assertNotIn("--user", ran[1])
 
     def test_default_password_file_is_outside_the_repository(self):
         self.assertNotIn("NBTDASH_PASSWORD_FILE", os.environ)

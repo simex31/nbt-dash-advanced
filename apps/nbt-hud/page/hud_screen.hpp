@@ -21,6 +21,7 @@
 #include "platform/idrive/wakeup.hpp"
 #include "platform/wrapper-page/screen.hpp"
 #include "platform/wrapper-page/session.hpp"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,9 +103,15 @@ public:
         char text[256] = {0};
         const int fd = open(NBTHUD_PAGE_STATUS, O_RDONLY);
         if (fd >= 0) {
-            const ssize_t n = read(fd, text, sizeof text - 1);
+            size_t got = 0;
+            while (got < sizeof text - 1) {
+                const ssize_t n = read(fd, text + got, sizeof text - 1 - got);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                got += size_t(n);
+            }
             close(fd);
-            text[n > 0 ? n : 0] = 0;
+            text[got] = 0;
         }
         if (strcmp(text, last_)) {
             strncpy(last_, text, sizeof last_ - 1);

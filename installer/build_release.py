@@ -42,7 +42,7 @@ def make_stage(stage, version, builds):
     # a checkout on Windows can turn its line ends into CRLF, which sh on a Mac refuses
     script = stage / "start-macos.command"
     script.write_bytes(script.read_bytes().replace(b"\r\n", b"\n"))
-    for name in NOTICES:
+    for name in (*NOTICES, "README.md"):
         shutil.copyfile(ROOT / name, stage / name)
     (stage / "version.txt").write_text(version + "\n", encoding="ascii")
     for app, folder in builds.items():

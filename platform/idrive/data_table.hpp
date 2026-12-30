@@ -9,6 +9,7 @@
 #ifndef PLATFORM_IDRIVE_DATA_TABLE_HPP
 #define PLATFORM_IDRIVE_DATA_TABLE_HPP
 #include "platform/idrive/idrive_framework.hpp"
+#include <stdlib.h>
 
 namespace bmw {
 class Variant {
@@ -27,6 +28,9 @@ class TextCell : public Variant::IObjectContainer {
 public:
     explicit TextCell(const char* text) : text_(text) {}
     virtual ~TextCell() {}
+    // no memory: a null cell, not the throwing operator new, which would end HmiMain3D
+    static void* operator new(size_t size) throw() { return malloc(size); }
+    static void operator delete(void* cell) throw() { free(cell); }
     virtual unsigned type() const { return 34; }
     virtual IObjectContainer* clone() const { return new TextCell(text_.data()); }
 private:
@@ -50,6 +54,8 @@ public:
     Variant& at(unsigned row, unsigned column) const;   // makes the cell when it is missing
     void clear();
 private:
+    DataTableBase(const DataTableBase&);   // the cells have one owner
+    DataTableBase& operator=(const DataTableBase&);
     Map<unsigned, Variant>* columns_;
     unsigned count_;
 };
@@ -59,6 +65,7 @@ public:
     DataTable() : DataTableBase(columns_, Columns) {}
     ~DataTable() { clear(); }
     void put(unsigned row, unsigned column, const char* text) {
+        if (column >= unsigned(Columns)) return;   // at() asserts on it
         Variant& cell = at(row, column);
         delete cell.impl;
         cell.impl = new TextCell(text);

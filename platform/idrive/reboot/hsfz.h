@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -35,6 +36,7 @@
 #define HSFZ_PORT 6801
 #define HSFZ_TESTER 0xF4
 #define HSFZ_HU 0x63
+#define HSFZ_PENDING_MAX 20      /* responsePending in a row before it is given up */
 
 /* results of hsfz_request besides a reply length > 0 */
 #define HSFZ_ERR_SEND -1        /* the request could not be sent */
@@ -44,15 +46,32 @@
 #define HSFZ_ERR_BUSY -5        /* 7F xx 21 every time */
 #define HSFZ_ERR_SERVER -6      /* a control word for an error (0x40..0x4F, EdiabasLib) */
 
-static int hsfz_wait(int fd, int write, int ms)
+/* ms on a clock that is never set back (the head unit's wall clock is) */
+static long long hsfz_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* > 0 when fd is ready before the deadline (hsfz_now) */
+static int hsfz_wait(int fd, int write, long long deadline)
 {
     fd_set set;
     struct timeval tv;
-    FD_ZERO(&set);
-    FD_SET(fd, &set);
-    tv.tv_sec = ms / 1000;
-    tv.tv_usec = (ms % 1000) * 1000;
-    return select(fd + 1, write ? NULL : &set, write ? &set : NULL, NULL, &tv);
+    long long left;
+    int r;
+    if (fd < 0 || fd >= FD_SETSIZE) return -1;
+    do {
+        left = deadline - hsfz_now();
+        if (left < 0) left = 0;
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        tv.tv_sec = (long)(left / 1000);
+        tv.tv_usec = (long)(left % 1000) * 1000;
+        r = select(fd + 1, write ? NULL : &set, write ? &set : NULL, NULL, &tv);
+    } while (r < 0 && errno == EINTR);
+    return r;
 }
 
 /* a socket connected to host:port within ms, or -1 (errno set; err gets a short reason) */
@@ -65,29 +84,41 @@ static int hsfz_connect(const char* host, int port, int ms, char* err, size_t er
     to.sin_family = AF_INET;
     to.sin_port = htons((unsigned short)port);
     to.sin_addr.s_addr = inet_addr(host);
+    if (to.sin_addr.s_addr == (in_addr_t)-1) { snprintf(err, errsize, "bad address"); return -1; }
     s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) { snprintf(err, errsize, "socket: %s", strerror(errno)); return -1; }
     flags = fcntl(s, F_GETFL, 0);
-    fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    if (flags < 0 || fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0) {
+        snprintf(err, errsize, "fcntl: %s", strerror(errno));
+        close(s);
+        return -1;
+    }
     if (connect(s, (struct sockaddr *)&to, sizeof(to)) < 0 && errno != EINPROGRESS) {
         snprintf(err, errsize, "%s", strerror(errno));
         close(s);
         return -1;
     }
-    if (hsfz_wait(s, 1, ms) <= 0) { snprintf(err, errsize, "no answer within %d ms", ms); close(s); return -1; }
-    getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &len);
+    if (hsfz_wait(s, 1, hsfz_now() + ms) <= 0) { snprintf(err, errsize, "no answer within %d ms", ms); close(s); return -1; }
+    if (getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &len) < 0) soerr = errno;
     if (soerr) { snprintf(err, errsize, "%s", strerror(soerr)); close(s); return -1; }
-    fcntl(s, F_SETFL, flags);
+    if (fcntl(s, F_SETFL, flags) < 0) { snprintf(err, errsize, "fcntl: %s", strerror(errno)); close(s); return -1; }
+    {
+        struct timeval send_limit;      /* blocking again: a send must not hang for good */
+        send_limit.tv_sec = ms / 1000;
+        send_limit.tv_usec = (ms % 1000) * 1000;
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &send_limit, sizeof(send_limit));
+    }
     return s;
 }
 
-static int hsfz_read_exact(int s, unsigned char* b, unsigned n, int ms)
+static int hsfz_read_exact(int s, unsigned char* b, unsigned n, long long deadline)
 {
     unsigned got = 0;
     while (got < n) {
         int r;
-        if (hsfz_wait(s, 0, ms) <= 0) return HSFZ_ERR_TIMEOUT;
+        if (hsfz_wait(s, 0, deadline) <= 0) return HSFZ_ERR_TIMEOUT;
         r = read(s, b + got, n - got);
+        if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return HSFZ_ERR_CLOSED;
         got += (unsigned)r;
     }
@@ -99,6 +130,7 @@ static int hsfz_write_all(int s, const unsigned char* b, unsigned n)
     unsigned done = 0;
     while (done < n) {
         int w = write(s, b + done, n - done);
+        if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return -1;
         done += (unsigned)w;
     }
@@ -118,13 +150,15 @@ static void hsfz_hex(FILE* log, const char* what, const unsigned char* b, unsign
 
 /* send one UDS request to the head unit; its reply's UDS bytes (positive, or a final 7F) into resp (cap bytes, which
  * hold the frame's two address bytes too while it is read: a reply has at most cap - 2).
- * Returns the reply length, or an HSFZ_ERR_*. ms: how long to wait for each frame (responsePending waits again). */
+ * Returns the reply length, or an HSFZ_ERR_*. ms: how long to wait for the reply; each responsePending starts that
+ * anew, at most HSFZ_PENDING_MAX times. Frames of another ECU and refusals of another service are passed over. */
 static int hsfz_request(int s, const unsigned char* req, unsigned n, unsigned char* resp, unsigned cap, int ms,
                         FILE* log)
 {
     static unsigned char frame[8 + 65536];
     unsigned char hdr[6];
-    int busy;
+    int busy, pending;
+    long long deadline;
     if (n > sizeof(frame) - 8) return HSFZ_ERR_SEND;
     for (busy = 0; busy < 10; ++busy) {
         const unsigned len = n + 2;
@@ -134,18 +168,22 @@ static int hsfz_request(int s, const unsigned char* req, unsigned n, unsigned ch
         memcpy(frame + 8, req, n);
         hsfz_hex(log, "  ->", req, n);
         if (hsfz_write_all(s, frame, n + 8) < 0) return HSFZ_ERR_SEND;
+        deadline = hsfz_now() + ms;
+        pending = 0;
         for (;;) {
             unsigned plen, ctrl;
-            int r = hsfz_read_exact(s, hdr, 6, ms);
+            int r;
+            if (hsfz_now() > deadline) return HSFZ_ERR_TIMEOUT;   /* other frames do not stretch it */
+            r = hsfz_read_exact(s, hdr, 6, deadline);
             if (r < 0) return r;
             plen = ((unsigned)hdr[0] << 24) | ((unsigned)hdr[1] << 16) | ((unsigned)hdr[2] << 8) | hdr[3];
             ctrl = ((unsigned)hdr[4] << 8) | hdr[5];
             if (plen > cap) { if (log) fprintf(log, "  frame of %u bytes, too long\n", plen); return HSFZ_ERR_FRAME; }
-            if (plen && (r = hsfz_read_exact(s, resp, plen, ms)) < 0) return r;
+            if (plen && (r = hsfz_read_exact(s, resp, plen, deadline)) < 0) return r;
             if (ctrl == 0x0002) continue;                         /* the acknowledgement of our request */
             if (ctrl == 0x0012) {                                 /* alive check */
                 static const unsigned char alive[8] = {0, 0, 0, 2, 0x00, 0x13, 0x00, HSFZ_TESTER};
-                hsfz_write_all(s, alive, sizeof(alive));
+                if (hsfz_write_all(s, alive, sizeof(alive)) < 0) return HSFZ_ERR_CLOSED;
                 continue;
             }
             if (ctrl >= 0x0040 && ctrl <= 0x004F) {
@@ -156,9 +194,19 @@ static int hsfz_request(int s, const unsigned char* req, unsigned n, unsigned ch
                 if (log) fprintf(log, "  control word %04X, %u bytes: ignored\n", ctrl, plen);
                 continue;
             }
+            if (resp[0] != HSFZ_HU || resp[1] != HSFZ_TESTER) {
+                if (log) fprintf(log, "  from %02X to %02X: ignored\n", resp[0], resp[1]);
+                continue;
+            }
             plen -= 2;
             memmove(resp, resp + 2, plen);                        /* source and target address off */
-            if (plen >= 3 && resp[0] == 0x7F && resp[2] == 0x78) { hsfz_hex(log, "  <-", resp, plen); continue; }
+            if (resp[0] == 0x7F && (plen < 2 || n < 1 || resp[1] != req[0])) { hsfz_hex(log, "  <- ignored", resp, plen); continue; }
+            if (plen >= 3 && resp[0] == 0x7F && resp[2] == 0x78) {
+                hsfz_hex(log, "  <-", resp, plen);
+                if (++pending > HSFZ_PENDING_MAX) return HSFZ_ERR_TIMEOUT;
+                deadline = hsfz_now() + ms;
+                continue;
+            }
             if (plen >= 3 && resp[0] == 0x7F && resp[2] == 0x21) { hsfz_hex(log, "  <-", resp, plen); break; }
             hsfz_hex(log, "  <-", resp, plen);
             return (int)plen;

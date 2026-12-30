@@ -20,6 +20,7 @@
         RAM3_WRAPPER_DID, RAM3_WRAPPER_LOADED, RAM3_WRAPPER_PAGE_LOG, "test-wrapper-reader-log", tag)
 
 namespace bmw {
+void bmw_free(void*) {}
 class IDispatcher {};
 class Bundle {};
 static FocusHandler focus, refresh, list_focus, detail_focus, row_press;   // the last three: the fault list

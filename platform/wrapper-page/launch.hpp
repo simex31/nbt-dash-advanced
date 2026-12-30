@@ -26,8 +26,11 @@ inline pid_t launch(const char* program, const char* option = 0) {
     const int fd = open(files.reader_log, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return -1;
     if (lseek(fd, 0, SEEK_END) > 262144) ftruncate(fd, 0);
-    const int fds[] = {SPAWN_FDCLOSED, fd, fd};
+    // a closed standard input would be the number of the program's first file or socket
+    const int none = open("/dev/null", O_RDONLY);
+    const int fds[] = {none < 0 ? SPAWN_FDCLOSED : none, fd, fd};
     const pid_t pid = spawn(path, 3, fds, &inh, args, env);
+    if (none >= 0) close(none);
     close(fd);
     return pid;
 }

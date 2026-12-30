@@ -29,6 +29,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifndef NBTDASH_LOCK
+#define NBTDASH_LOCK NBT_DASH_SHARED_LOCK
+#endif
 
 #ifndef NBTDASH_OPTIONS_HOME
 #define NBTDASH_OPTIONS_HOME NBTDASH_HOME
@@ -69,7 +72,7 @@ public:
           version_(NBTDASH_OPTIONS_HOME "/version"), build_(NBTDASH_OPTIONS_HOME "/build-id"),
           reset_(NBTDASH_OPTIONS_HOME "/nbt_reset"), car_(NBTDASH_OPTIONS_RAM "-car"),
           reader_log_(NBTDASH_OPTIONS_RAM "-reader.log"), restart_(NBTDASH_OPTIONS_RAM "-restart"),
-          reboot_log_(NBTDASH_OPTIONS_RAM "-reboot.log"), lock_(NBT_DASH_SHARED_LOCK), rebooted_ms_(0), note_(0), offWritten_(0), dpf_(-1) {
+          reboot_log_(NBTDASH_OPTIONS_RAM "-reboot.log"), lock_(NBTDASH_LOCK), rebooted_ms_(0), note_(0), offWritten_(0), dpf_(-1), launched_(0) {
         text_[0] = 0;
     }
 
@@ -95,6 +98,9 @@ public:
         dpf_ = on;
         pages_.ask(kDpfButton);
     }
+
+    // the page started a reader (dash.hpp, under the page lock); read on the dispatcher
+    void readerStarted(pid_t pid) { launched_ = pid; }
 
     // the driver's choice, read at each visit
     unsigned hidden() const { return Settings::load(settings_); }
@@ -122,6 +128,7 @@ private:
     unsigned note_;          // what the Developer page's line says: 0 the state, else the last action's result
     int offWritten_;         // Switch off: 1 written, -1 not written, 0 not pressed
     volatile int dpf_;       // the DPF button: 1 there, 0 not, -1 as the description has it (not there)
+    volatile pid_t launched_;   // the reader the page started last, 0: none yet
     char text_[2048];        // the dispatcher's own: a log's end, or a line
 
     static pid_t spawnLogged(const char* program, const char* log) {
@@ -162,11 +169,10 @@ private:
 
     bool proven() const { return access(proven_, F_OK) == 0; }
 
-    // the reader that wrote the last "start pid=" line of its log, while it holds the shared tunnel lock
-    pid_t reader() {
-        page_runtime::tail(reader_log_, text_, sizeof text_);
-        pid_t pid = 0;
-        for (const char* p = text_; (p = strstr(p, "start pid=")) != 0; p += 10) pid = pid_t(atoi(p + 10));
+    // the reader the page started, while it holds the shared tunnel lock (another app's reader takes the same lock;
+    // the reader's log is no help: its "start pid=" line soon leaves the end of the log)
+    pid_t reader() const {
+        const pid_t pid = launched_;
         if (pid <= 1 || kill(pid, 0) != 0) return 0;
         return dash::lockHeldBy(pid, lock_) ? pid : 0;
     }
@@ -214,10 +220,7 @@ private:
         say(Ids::about_line + i++, line);
         say(Ids::about_line + i++, page_runtime::kAuthor);
         char record[512];
-        const int fd = open(car_, O_RDONLY);
-        const ssize_t n = fd >= 0 ? read(fd, record, sizeof record - 1) : -1;
-        if (fd >= 0) ::close(fd);
-        record[n > 0 ? n : 0] = 0;
+        if (!page_runtime::read_record(car_, record, sizeof record)) record[0] = 0;
         unitLine(record, "12", "Engine", line, sizeof line);
         say(Ids::about_line + i++, line);
         unitLine(record, "18", "Gearbox", line, sizeof line);
@@ -237,17 +240,18 @@ private:
         unsigned r = 0;
         rows.put(r++, 0, state);
         if (!text_[0]) rows.put(r++, 0, "No reader log in RAM since the last restart.");
-        // the newest lines first, at most 16
+        // the newest lines first, at most 16; of the lines in the tail the last 64 are kept
         char* lines[64];
         unsigned n = 0;
-        for (char* p = text_; *p && n < 64;) {
-            lines[n++] = p;
+        for (char* p = text_; *p;) {
+            lines[n++ % 64] = p;
             char* nl = strchr(p, '\n');
             if (!nl) break;
             *nl = 0;
             p = nl + 1;
         }
-        for (unsigned k = 0; k < n && r < 17; ++k) if (lines[n - 1 - k][0]) rows.put(r++, 0, lines[n - 1 - k]);
+        for (unsigned k = 0; k < n && k < 64 && r < 17; ++k)
+            if (lines[(n - 1 - k) % 64][0]) rows.put(r++, 0, lines[(n - 1 - k) % 64]);
         page().updateModel(Ids::reader_list, rows);
     }
 

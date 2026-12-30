@@ -51,7 +51,7 @@ def install(mode_file):
                     except OSError:
                         pass   # being rewritten: keep the last one
                 rpm = rpm_at(state["mode"], now - started)
-                if rpm is not None:
+                if rpm is not None and readers:
                     readers[0].sendall(native_controls.data_frame(current.peripheral.target, 0x05, 0x00, 0x0CD0,
                                                                   payload(rpm)))
             return select.select(readers, writers, errors, timeout)

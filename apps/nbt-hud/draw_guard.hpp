@@ -56,6 +56,7 @@ public:
     bool open() {
         if (proven_ || armed_) return true;
         armed_ = page_guard::mark(p_.directory, p_.attempt, p_.attempt_tmp);
+        if (!armed_) clearAttempt();   // the last flush can fail with the file there: nothing was drawn
         return armed_;
     }
 

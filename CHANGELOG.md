@@ -3,6 +3,46 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.6.0 - 2026-12-30
+
+Mostly fixes for rare failures, in both apps and the installer. Not tried in a car yet.
+
+### NBT Dash
+
+- B37/B47/B57 engine file: the battery's charge comes from the engine unit when iDrive gives none. From BMW's tables, not
+  read on a car. Lambda is no longer read, as no screen shows it
+- The fault list stays when the control units have to be asked again who they are
+- A second copy of a refusal, or an answer that comes before its request was reported as sent, no longer ends the reading
+- A V8's second engine unit that was not asked yet no longer counts as answering
+- DPF values that the engine unit marks as not supported are not shown
+- The Developer page finds the running reader also when its log is long, and shows the log's newest lines
+
+### NBT HUD
+
+- The phone's guidance is still seen when the head unit's clock is set back
+- An error of the cluster is matched with the command it answers, and errors to other apps' commands are not counted as ours
+- When the draw guard's mark cannot be written, the HUD rpm is switched off, and the page shows it
+- A full send queue stops the service at once
+- The engine speed goes on when the receiver it was counted for gets no more messages
+
+### Both apps
+
+- Writing to flash and starting a program no longer hold up iDrive's own calls
+- Tasks for iDrive are not queued twice while it is busy, and one that a clock change holds back is passed by a spare
+- Memory that iDrive's library allocates for a message is freed
+- A failed start leaves no mark that would switch the app off at the next one
+- The head unit's reboot ignores answers of other control units and has an overall time limit
+
+### Installer
+
+- Check wants an original NBT (its video player's file) and a Plugins folder that can be written
+- Install removes files of the last version that the new one no longer has
+- A damaged manifest is named, and uninstall still works with it. Enable refuses while an uninstall is unfinished
+- A connection that breaks in the middle of a command is reported as such
+- Stricter checks of every command, file name and file mode before anything is sent
+- The saved password's file is always a new one that only you can read
+- Installing paramiko no longer freezes the window, and no console windows flash up on Windows
+
 ## 0.5.5 - 2026-12-30
 
 Gear A, B and C of 0.5.0 were seen in an F15 on 2026-12-30, each as intended.

@@ -15,7 +15,7 @@ static PluginApp& app() {
     static Bundle bundle;
     static PluginApp page(dispatcher, BasicString<char>("Test"), bundle, bundle);
     queued = 0;
-    opened = closed = writes = 0;
+    opened = closed = writes = posts = 0;
     return page;
 }
 
@@ -102,10 +102,43 @@ static void earlierProcess() {
     forget();
 }
 
+// the dispatcher stands still: the task and its spare are queued once each, however long it takes
+static void stalled() {
+    page_runtime::Notice notice(app(), say);
+    notice.start();
+    show(true);
+    usleep(2600000);
+    pthread_mutex_lock(&bmw::mutex);
+    const unsigned asked = posts;
+    pthread_mutex_unlock(&bmw::mutex);
+    assert(asked == 2);
+    notice.close();
+    forget();
+}
+
+// the first run comes after the check's end: it says so, and stays for its time once it is shown
+static void ranLate() {
+    page_runtime::Notice notice(app(), say);
+    notice.start();
+    usleep(2700000);
+    runFor(100);
+    assert(opened == 1 && !strcmp(texts[9], "Check finished"));
+    usleep(1000000);
+    show(true);
+    runFor(100);
+    assert(!closed);
+    runFor(2200);
+    assert(closed == 1);
+    notice.close();
+    forget();
+}
+
 int main() {
+    earlierProcess();   // first: QNX does not fork a process whose threads have run
+    stalled();
+    ranLate();
     countdown();
     dismissed();
     openedLate();
-    earlierProcess();
     puts("first start notice passed");
 }

@@ -13,6 +13,8 @@ static int encode_image(unsigned char *png, unsigned capacity)
     const unsigned limit = 128u * 1024u;
     uLongf bytes;
     int status;
+    if (!png || capacity < 57)   /* the headers alone take 57 bytes */
+        return 0;
     if (capacity > limit)
         capacity = limit;
     bytes = capacity - 57;

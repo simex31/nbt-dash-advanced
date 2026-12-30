@@ -55,7 +55,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(script.external_attr >> 16 & 0o777, 0o755)
             self.assertNotIn(b"\r", z.read(script))
         top = self.root / "unpacked" / archive.stem
-        for name in build_release.NOTICES:
+        for name in (*build_release.NOTICES, "README.md"):
             self.assertTrue((top / name).is_file())
         # settings an earlier run or a clone left behind: their folders must not be used, the rest must
         settings = self.root / "settings.json"

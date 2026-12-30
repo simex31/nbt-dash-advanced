@@ -15,6 +15,14 @@ public:
         valid_ = pthread_mutex_init(&mutex_, 0) == 0;
     }
 
+    // QNX does not initialise a mutex or condition variable again at an address where one is still alive: without
+    // this, the next timer there would silently never fire
+    ~Wakeup() {
+        close();
+        if (running_) pthread_cond_destroy(&changed_);
+        if (valid_) pthread_mutex_destroy(&mutex_);
+    }
+
     bool arm(unsigned delay_ms, unsigned token) {
         if (!valid_) return false;
         pthread_mutex_lock(&mutex_);
@@ -66,7 +74,7 @@ private:
                                         pthread_cond_wait(&changed_, &mutex_);
             if (closed_) break;
             if (!result) continue;
-            const bool notify = armed_;
+            const bool notify = armed_ && result == ETIMEDOUT;   // an error: not due
             const unsigned token = token_;
             armed_ = false;
             if (result != ETIMEDOUT) fault_ = true;

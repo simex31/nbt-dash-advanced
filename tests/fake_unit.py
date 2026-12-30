@@ -21,11 +21,18 @@ class Folder(tempfile.TemporaryDirectory):
     """a temporary folder whose name starts with / everywhere"""
 
     def __init__(self):
+        self.cwd = os.getcwd()
         if WINDOWS and os.path.splitdrive(os.getcwd())[0].lower() != DRIVE.lower():
             os.chdir(DRIVE + "\\")
         super().__init__()
         if WINDOWS:
             self.name = TEMP + "/" + os.path.basename(self.name)
+
+    def cleanup(self):
+        try:
+            super().cleanup()
+        finally:
+            os.chdir(self.cwd)
 
 
 def for_sh(text):

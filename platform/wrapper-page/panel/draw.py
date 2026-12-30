@@ -23,7 +23,7 @@ def label(image, text, x, baseline, size, spacing=0, color=GRAY):
 def spread(image, texts, left, right, baseline, size, spacing, red=True):
     face = font(size)
     widths = [face.getlength(text) + spacing * (len(text)-1) for text in texts]
-    gap = (right - left - sum(widths)) / (len(texts)-1)
+    gap = (right - left - sum(widths)) / max(1, len(texts)-1)
     for text, width in zip(texts, widths):
         color = RED if red and text == texts[-1] else SCALE
         label(image, text, left, baseline, size, spacing, color)

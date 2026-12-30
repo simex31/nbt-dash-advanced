@@ -59,6 +59,8 @@ static void testTunnel() {
     CHECK(wrap(0x12, B("11 01")).empty());              // reset
     CHECK(wrap(0x12, B("19 04 A1 B2 C3 FF")).empty());  // only 19 02
     CHECK(wrap(0x12, B("2C 01 F3 04 44 BE 01 02")).empty());
+    CHECK(wrap(0x12, B("2C 01 F3 03 44 BE 00 02")).empty());   // field positions count from 1
+    CHECK(!wrap(0x12, B("2C 01 F3 03 44 BE 01 02")).empty());
     CHECK(wrap(0x12, B("22 42")).empty());
     CHECK(wrap(0x12, B("01 0B 33")).empty());
     CHECK(!wrap(0x12, B("19 02 0C")).empty());
@@ -637,7 +639,8 @@ static void testHardening() {
         r.sent(true, 1);
         const Bytes no = FakeCar::reply(0x12, B("7F 2C 31"));
         r.receive(&no[0], no.size(), 50);
-        CHECK(r.next(51) == wrap(0x12, B("2C 01 F3 03 44 BE 01 02")));
+        CHECK(r.next(51).empty());                      // the usual gap first
+        CHECK(r.next(50 + kGapMs) == wrap(0x12, B("2C 01 F3 03 44 BE 01 02")));
     }
     {   // a fault list cut inside a record keeps its whole records and says it was cut
         std::vector<Dtc> d;
@@ -670,16 +673,88 @@ static void testHardening() {
             CHECK(d.load((std::string("profiles/engine-dde7-") + diesels[i] + ".cfg").c_str()) &&
                   d.append("profiles/gearbox-zf8hp.cfg"));
         }
-        // the whole mode word survives as tenths
+        // only the mode word's last byte is read, so any word is in range
         ValueDef mode = n57.values[n57.find("regen_mode")];
         int tenths = 0;
         unsigned raw = 0;
-        const uint8_t word[] = {0x00, 0x14, 0x00, 0x02};
-        CHECK(mode.decode(word, 4, tenths, raw) && tenths == 0x140002 && raw == 0x140002u);
+        const uint8_t word[] = {0x80, 0x14, 0x00, 0x02};
+        CHECK(mode.first == 3 && mode.bytes == 1);
+        CHECK(mode.decode(word, 4, tenths, raw) && tenths == 2 && raw == 2u);
         CHECK(n57.find("regen_obd") >= 0 && n57.values[n57.find("regen_obd")].obd);
         Profile zf;
         CHECK(zf.load("profiles/gearbox-zf8hp.cfg") && zf.find("gear") < 0);   // the gear is not read any more
     }
+}
+
+static void testReviewFixes() {
+    const char* direct = "value a 12 direct 4000 0 1 u 1 0 0 255 250";
+    {   // the answer comes after 2 s while the DSI send has not returned: it is taken
+        Reader r(profileOf(direct));
+        r.want(1, 0);
+        CHECK(!r.next(1000).empty());
+        const Bytes ans = FakeCar::reply(0x12, B("62 40 00 05"));
+        r.receive(&ans[0], ans.size(), 3100);
+        CHECK(r.ok() && !r.waiting() && r.lost() == 0 && r.value(0).tenths == 50);
+        CHECK(!r.next(3400).empty());                  // a send that never returns still ends the session
+        r.tick(8400);
+        CHECK(!r.ok() && !strcmp(r.error(), "blocked-send"));
+    }
+    {   // the same head-unit refusal twice (one copy per receiver)
+        Reader r(profileOf(direct));
+        r.want(1, 0);
+        r.next(1000);
+        r.sent(true, 1000);
+        const Bytes busy = B("F0 63 7F 31 21");
+        r.receive(&busy[0], busy.size(), 1050);
+        r.receive(&busy[0], busy.size(), 1060);
+        CHECK(r.ok() && r.ignored() == 1 && r.huRefusals() == 1);
+    }
+    {   // a second copy of the refused clear of F303 does not pass for the define's answer
+        Reader r(profileOf("value a 12 dyn 4000 0 1 u 1 0 0 255 250"));
+        r.want(1, 0);
+        r.next(1000);
+        r.sent(true, 1000);
+        const Bytes no = FakeCar::reply(0x12, B("7F 2C 31"));
+        r.receive(&no[0], no.size(), 1060);
+        CHECK(r.next(1060).empty());
+        r.receive(&no[0], no.size(), 1100);
+        CHECK(r.ok() && r.ignored() == 1);
+        CHECK(r.next(1310) == wrap(0x12, B("2C 01 F3 03 40 00 01 01")));
+        r.sent(true, 1310);
+        const Bytes defined = FakeCar::reply(0x12, B("6C 01 F3 03"));
+        r.receive(&defined[0], defined.size(), 1370);
+        CHECK(r.ok() && r.next(1370) == wrap(0x12, B("22 F3 03")));
+    }
+    {   // a V8's second bank is only asked by the fault scan: before that it says nothing
+        Profile v8;
+        CHECK(v8.load("profiles/engine-v8-twin.cfg") && v8.append("profiles/gearbox-zf8hp.cfg"));
+        Reader r(v8);
+        r.markSilent(0x12);
+        r.markSilent(0x18);
+        CHECK(r.allSilent());
+        r.markAnswered(0x13);
+        CHECK(!r.allSilent());
+    }
+    {   // J1979's support byte: without bit 0 the bytes after it say nothing
+        Profile n47;
+        CHECK(n47.load("profiles/engine-dde7-n47.cfg"));
+        const ValueDef regen = n47.values[n47.find("regen_obd")];
+        int tenths = 0;
+        unsigned raw = 0;
+        const uint8_t unsupported[] = {0x00, 0x01}, supported[] = {0x01, 0x01};
+        CHECK(!regen.decode(unsupported, 2, tenths, raw));
+        CHECK(regen.decode(supported, 2, tenths, raw) && tenths == 10);
+    }
+    {   // ranges a tenths int cannot hold, and trailing words
+        Profile p;
+        CHECK(!p.parseLine("value a 12 direct 4000 0 1 u 1 0 nan 255 250"));
+        CHECK(!p.parseLine("value a 12 direct 4000 0 1 u 1 0 0 1e12 250"));
+        CHECK(!p.parseLine("faults 12 0C engine extra"));
+        CHECK(p.value_count == 0 && p.fault_count == 0);
+    }
+    // a description cut between two words does not glue the next one on
+    CHECK(cleanText((std::string(95, 'x') + " yz").c_str()) == std::string(95, 'x'));
+    CHECK(cleanText((std::string(94, 'x') + " yz").c_str()) == std::string(94, 'x') + " y");
 }
 
 static void testRoute() {
@@ -770,6 +845,7 @@ static void testLogAndLock() {
     const std::string lockPath = dir + "/reader.lock";
     ReaderLock mine;
     CHECK(mine.take(lockPath.c_str()));
+    CHECK(!lockHeldBy(getpid(), lockPath.c_str()));   // and asking about ourselves does not drop it (the child below)
     const pid_t child = fork();
     if (child == 0) {                                 // another process cannot take it while we hold it
         ReaderLock other;
@@ -864,6 +940,7 @@ int main() {
     testRecords();
     testDtcTexts();
     testHardening();
+    testReviewFixes();
     testRoute();
     testGuard();
     testLogAndLock();

@@ -33,7 +33,10 @@ inline std::string cleanText(const char* text) {
     for (const char* c = text; *c && out.size() < size_t(kDtcTextMax); ++c) {
         const bool printable = *c >= ' ' && *c <= '~' && *c != '|';
         if (!printable || *c == ' ') { space = !out.empty(); continue; }
-        if (space && out.size() + 1 < size_t(kDtcTextMax)) out += ' ';
+        if (space) {
+            if (out.size() + 1 >= size_t(kDtcTextMax)) break;   // no room for the next word: do not glue it on
+            out += ' ';
+        }
         space = false;
         out += *c;
     }
@@ -61,7 +64,8 @@ inline bool lookupTexts(const char* path, DtcTexts& texts) {
         if (*end) continue;
         char* text = bar + 1;
         text[strcspn(text, "\r\n")] = 0;
-        for (char* unit = strtok(units, ","); unit; unit = strtok(0, ",")) {
+        char* rest = 0;
+        for (char* unit = strtok_r(units, ",", &rest); unit; unit = strtok_r(0, ",", &rest)) {
             const unsigned long u = strtoul(unit, &end, 16);
             if (*end || u > 0xFF) continue;
             const unsigned long key = dtcKey(unsigned(u), unsigned(value));

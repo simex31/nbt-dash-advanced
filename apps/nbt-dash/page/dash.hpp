@@ -89,7 +89,7 @@ public:
         starts_ = launches_ = 0;
         was_running_ = gave_up_ = loaded_ = false;
         visit_ms_ = 0;
-        asked_ms_ = read_ms_ = 0;
+        read_ms_ = 0;   // asked_ms_ stays: a reader from the last visit may still run
     }
 
     // the toolbar buttons, in the order of Model::Screen
@@ -237,6 +237,7 @@ private:
         ++launches_;
         asked_ms_ = now_ms;
         reader_ = launch(files.reader);
+        options_.readerStarted(reader_);
         was_running_ = reader_ > 1;
         char message[72];
         snprintf(message, sizeof message, "reader start #%u (%u since the last good run) pid=%d", launches_, starts_,

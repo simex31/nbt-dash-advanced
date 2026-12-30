@@ -341,7 +341,7 @@ def stop(emulator):
         actions.write('{"action": "stop"}\n')
     pids = [info.get("qemu_pid"), info.get("owner_pid")]
     for _ in range(20):
-        if not ui.alive(pids[0]):
+        if not pids[0] or not ui.alive(pids[0]):
             break
         time.sleep(0.5)
     for pid in pids:   # the viewer's window stays after a stop

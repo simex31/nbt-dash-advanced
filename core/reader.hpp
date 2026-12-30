@@ -24,7 +24,9 @@
 //     of the last answer is ignored while nothing is asked, and also while a different request is in flight (the
 //     three steps of a dynamic read follow each other at once, so a late copy of step 1's answer lands during step 2)
 //     when it cannot be the answer to that request. A repeat that fits is taken: a refusal 7F 22 31 is the same bytes
-//     for every identifier, and the same identifier asked again can give the same bytes
+//     for every identifier, and the same identifier asked again can give the same bytes. After a refused clear of F303
+//     the define waits the usual gap, so a second copy of that refusal is not taken for the define's
+//   - a second copy of a head-unit refusal, arriving while nothing is asked, is ignored the same way
 //   - a head-unit refusal that arrives just after a request timed out belongs to that request: it is ignored instead
 //     of ending the session
 //   - a dynamic read takes only a reply of exactly the defined length: a list that was not cleared (another program's,
@@ -71,8 +73,8 @@ public:
     explicit Reader(const Profile& profile)
         : p_(profile), mask_(0), scan_wanted_(0), scan_done_(0), scan_ms_(0), busy_(false), sending_(false),
           is_scan_(false), index_(0), step_(0), sent_ms_(0), deadline_ms_(0), due_ms_(0), turn_(0), error_(0),
-          last_nrc_(0), hu_refusals_(0), hu_unit_(0), last_ms_(0), timeout_ms_(-1000000), ignored_(0),
-          lost_(0), scan_tries_(0) {
+          last_nrc_(0), hu_refusals_(0), hu_unit_(0), last_ms_(0), timeout_ms_(-1000000), refusal_ms_(-1000000),
+          refusal_nrc_(0), ignored_(0), lost_(0), scan_tries_(0) {
         for (unsigned i = 0; i < 256; ++i) {
             silent_[i] = answered_[i] = false;
             misses_[i] = 0;
@@ -97,11 +99,16 @@ public:
     unsigned ignored() const { return ignored_; }           // repeated answers and late refusals that were dropped
     unsigned lost() const { return lost_; }                 // requests that got no answer in time
 
-    // every unit the profile reads has been given up on: the session can do nothing more
+    // every unit the profile reads has been given up on: the session can do nothing more. A unit only the fault scan
+    // asks (a V8's second bank) says nothing until it has been asked
     bool allSilent() const {
         unsigned units = 0;
         for (unsigned i = 0; i < p_.value_count; ++i, ++units) if (!silent_[p_.values[i].unit]) return false;
-        for (unsigned i = 0; i < p_.fault_count; ++i, ++units) if (!silent_[p_.faults[i].unit]) return false;
+        for (unsigned i = 0; i < p_.fault_count; ++i) {
+            const unsigned u = p_.faults[i].unit;
+            if (silent_[u]) ++units;
+            else if (answered_[u] || misses_[u]) return false;
+        }
         return units != 0;
     }
 
@@ -184,19 +191,25 @@ public:
         }
         if (a.kind == Answer::kHuRefusal) {
             if (!busy_ && now_ms - timeout_ms_ < kLateRefusalMs) { ++ignored_; return; }   // for the request that timed out
-            if (busy_ && now_ms >= deadline_ms_) { tick(now_ms); return; }   // too late for the request in flight
+            if (!busy_ && a.nrc == refusal_nrc_ && now_ms - refusal_ms_ < kLateRefusalMs) {   // a second copy
+                ++ignored_;
+                return;
+            }
+            if (busy_ && expired(now_ms)) { tick(now_ms); return; }   // too late for the request in flight
             if (a.nrc == 0x78) {                                   // the head unit says "pending"
                 if (busy_) deadline_ms_ = sent_ms_ + kPendingMs;   // counted from the send, so it never grows
                 return;
             }
             last_nrc_ = a.nrc;
             if (!busy_) { fail("hu-refusal"); return; }
+            refusal_nrc_ = a.nrc;
+            refusal_ms_ = now_ms;
             huRefused(a.nrc, now_ms);
             return;
         }
         if (!busy_) { fail("unexpected-reply"); return; }
         if (a.kind != Answer::kReply || a.unit != unit()) { fail("bad-frame"); return; }
-        if (now_ms >= deadline_ms_) { tick(now_ms); return; }
+        if (expired(now_ms)) { tick(now_ms); return; }
         answered_[a.unit] = true;
         unsigned nrc = 0;
         const Outcome o = classify(sid(), a.uds, nrc);
@@ -212,6 +225,12 @@ public:
     }
 
 private:
+    // too late for the request in flight? While the DSI send has not returned, the request's time has not started:
+    // only kSendMaxMs counts then, and an answer that comes first is taken
+    bool expired(long long now_ms) const {
+        return now_ms >= deadline_ms_ && (!sending_ || now_ms - sent_ms_ >= kSendMaxMs);
+    }
+
     unsigned unit() const { return is_scan_ ? p_.faults[index_].unit : p_.values[index_].unit; }
 
     // could this answer be the one to the request in flight? (a refusal 7F <sid> <nrc> fits any request of that
@@ -314,7 +333,7 @@ private:
             last_nrc_ = nrc;
             ++step_;
             busy_ = sending_ = false;
-            due_ms_ = now_ms;
+            due_ms_ = now_ms + kGapMs;   // a second copy of this refusal must not pass for the define's answer
             return;
         }
         if (o == kNegative) {
@@ -426,7 +445,8 @@ private:
     const char* error_;
     unsigned last_nrc_, hu_refusals_, hu_unit_;
     Bytes last_;
-    long long last_ms_, timeout_ms_;
+    long long last_ms_, timeout_ms_, refusal_ms_;   // refusal_: the last head-unit refusal taken
+    unsigned refusal_nrc_;
     unsigned ignored_, lost_, scan_tries_;
     unsigned misses_[256];                    // per unit: requests in a row without an answer
     long long quiet_ms_[256], rest_ms_[256];  // per unit: nothing at all, and no values, before this

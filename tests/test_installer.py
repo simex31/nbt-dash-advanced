@@ -108,6 +108,8 @@ class InstallerTests(Rig):
         self.assertEqual(a[a.index("-p") + 1], "31")
         self.assertEqual(a[-2:], ["root@169.254.199.99", "true"])
         self.assertIn("BatchMode=yes", a)
+        self.assertIn("PubkeyAcceptedKeyTypes=+ssh-rsa", a)
+        self.assertEqual(a[-3], "--")                       # a name starting with - is no option
 
     def test_libs_copies_both_read_only(self):
         lib = Path(self.layout.hmi_lib)
@@ -138,6 +140,43 @@ class InstallerTests(Rig):
         self.assertEqual(nbtdash.check(self.car, need_qnx=False), [])
         bad = nbtdash.Car(fake_unit.Transport(), nbtdash.Layout(self.tmp.name + "/nothing"))
         self.assertTrue(nbtdash.check(bad, need_qnx=False))
+
+    def test_check_tells_an_original_nbt_from_another_unit(self):
+        class Qnx(fake_unit.Transport):
+            def run(self, command, stdin=b"", timeout=60):
+                return (0, b"QNX\n") if command == "uname -a" else super().run(command, stdin, timeout)
+        car = nbtdash.Car(Qnx(), self.layout)
+        self.assertTrue(any("NmeCmdLine" in p for p in nbtdash.check(car)))
+        player = Path(self.layout.nbt_player)
+        player.parent.mkdir(parents=True)
+        player.write_bytes(b"#!/bin/sh\n")
+        player.chmod(0o755)
+        self.assertEqual(nbtdash.check(car), [])
+
+    def test_a_symlinked_probe_folder_is_not_removed(self):
+        class Link(fake_unit.Transport):
+            sent = []
+
+            def run(self, command, stdin=b"", timeout=60):
+                self.sent.append(command)
+                if command.startswith("test -L ") and command.endswith("-probe"):
+                    return 0, b""
+                return super().run(command, stdin, timeout)
+        with self.assertRaisesRegex(nbtdash.Stop, "symbolic link"):
+            nbtdash.probe(nbtdash.Car(Link(), self.layout), self.payload_dir, self.backups, assume=True)
+        self.assertFalse([c for c in Link.sent if c.startswith("rm ")])
+
+    def test_the_remembered_password_replaces_a_leftover(self):
+        path = Path(self.tmp.name, "pw", "password")
+        path.parent.mkdir()
+        (path.parent / "password.new").write_text("left behind")
+        os.environ["NBTDASH_PASSWORD_FILE"] = str(path)
+        try:
+            nbtdash.remember_password("secret")
+            self.assertEqual(nbtdash.saved_password(), "secret")
+            self.assertEqual([p.name for p in path.parent.iterdir()], ["password"])
+        finally:
+            del os.environ["NBTDASH_PASSWORD_FILE"]
 
     def test_install_writes_only_its_folder_verified_and_arms_last(self):
         before = {p: p.read_bytes() for p in Path(self.layout.plugins, "CarF10").iterdir()}
@@ -290,6 +329,56 @@ class InstallerTests(Rig):
         self.assertEqual(Path(self.layout.plugins, "CarF10", "libCarF10.so").read_bytes(), b"another app\n")
         self.assertEqual(nbtdash.uninstall(self.car, assume=True), "absent")
 
+    def test_an_upgrade_removes_files_the_new_release_no_longer_has(self):
+        (self.payload_dir / "old.cfg").write_bytes(b"x\n")
+        spec = self.payload_dir / "payload.json"
+        files = json.loads(spec.read_text())["files"]
+        spec.write_text(json.dumps({"files": dict(files, **{"old.cfg": {}})}))
+        self.install()
+        spec.write_text(json.dumps({"files": files}))
+        self.install()
+        self.assertFalse(self.home("old.cfg").exists())
+        self.assertEqual(nbtdash.uninstall(self.car, assume=True), "removed")
+
+    def test_a_damaged_manifest_blocks_neither_status_nor_uninstall(self):
+        self.install()
+        self.home("manifest.json").write_bytes(b"{")
+        self.assertEqual(nbtdash.status(self.car), "incomplete")
+        self.assertEqual(nbtdash.uninstall(self.car, assume=True), "kept")   # the payload's names are unknown
+        self.install()
+        self.assertEqual(nbtdash.status(self.car), "active")
+
+    def test_payload_names_and_modes_are_checked(self):
+        spec = self.payload_dir / "payload.json"
+        for files in ({"..\\x": {}}, {"-rf": {}}, {"index.cfg": {"mode": "0644; reboot"}}):
+            spec.write_text(json.dumps({"files": files}))
+            with self.assertRaises(nbtdash.Stop):
+                nbtdash.load_payload(self.payload_dir)
+
+    def test_a_manifest_name_outside_the_folder_is_damage(self):
+        self.install()
+        self.home("manifest.json").write_text(json.dumps({"files": {"../CarF10/libCarF10.so": "0", "a*": "0"}}))
+        self.assertEqual(nbtdash.status(self.car), "incomplete")
+        self.install()
+        self.assertEqual(Path(self.layout.plugins, "CarF10", "libCarF10.so").read_bytes(), b"another app\n")
+        self.assertEqual(nbtdash.status(self.car), "active")
+
+    def test_enable_is_refused_during_an_uninstall(self):
+        self.install()
+        Path(self.layout.pending).write_text("")
+        with self.assertRaises(nbtdash.Stop):
+            nbtdash.set_enabled(self.car, True, assume=True)
+
+    def test_no_exit_status_is_a_lost_connection(self):
+        class Cut:
+            closed = eof_received = True
+            def recv_ready(self): return False
+            def recv_stderr_ready(self): return False
+            def exit_status_ready(self): return True
+            def recv_exit_status(self): return -1
+        with self.assertRaises(nbtdash.Lost):
+            nbtdash.drain(Cut(), 1)
+
     def test_uninstall_keeps_files_it_did_not_install(self):
         self.install()
         self.home("my-notes.txt").write_text("mine")
@@ -379,6 +468,10 @@ class InstallerTests(Rig):
             f"cat {home}/a | sh", "rm -f $HOME", "rm -f `id`", f"rm -f {home}/a; rm -r {top}",
             f"test -f a && rm -r {l.plugins}", f"chmod 0777 {other}", "sh -c true", f"rm -f {home}/a &",
             f"LD_PRELOAD=/x {home}/nbt_dash_reader", f"rm -x {home}/a", f"{other}/libCarF10.so",
+            # what shlex read otherwise than sh does: quoted or escaped operators, a # inside a word
+            f"rm -rf '{home}/x' '&&' cat {top}", f"rm -rf '{home}/x' ';' cat /", f"rm -rf {home}/x \\; cat /",
+            f"rm -rf {home}/foo# {top}", f"echo a#; rm -r {top}", f"echo \"$(rm -r {top})\"", f"cat {home}/a '>' {home}/b",
+            "'if' cat x", f"'LD_LIBRARY_PATH=/x' cat {home}/a",
         ]
         for command in refused:
             self.assertIsNotNone(nbtdash.refused(command, l), command)
@@ -388,7 +481,8 @@ class InstallerTests(Rig):
         allowed = [
             f"rm -f {home}/armed", f"cat > {home}/armed.new", f"chmod 0644 {home}/a.new && mv {home}/a.new {home}/a",
             f"rm -r {home}", f"mkdir -p {home}", f"touch {l.pending}", f"rm -rf {l.probe_dir} && mkdir -p {l.probe_dir}",
-            f"cat {other}/libCarF10.so", f"ls -a1 {l.plugins}", "uname -a", f"test -L {home}",
+            f"cat {other}/libCarF10.so", f"cat '{other}/a$b`c'", f"ls -a1 '{other}/a;b c'",
+            f"cat {nbtdash.q(other + '/a' + chr(39) + ';')}", f"ls -a1 {l.plugins}", "uname -a", f"test -L {home}",
             f"if [ -L {home} ]; then echo L; elif [ -d {home} ]; then echo D; else echo '?'; fi",
             f"LD_LIBRARY_PATH=/opt/sys/lib PATH=/bin {l.probe_dir}/nbt_dash_reader --probe {l.probe_dir}",
         ]
@@ -448,10 +542,20 @@ class SignInTests(unittest.TestCase):
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         import threading
-        threading.Thread(target=self.serve, daemon=True).start()
+        self.open = []
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
 
     def tearDown(self):
+        import socket
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)   # on Linux close() alone leaves accept() waiting
+        except OSError:
+            pass
         self.listener.close()
+        self.thread.join(5)
+        for transport in self.open:
+            transport.close()
         nbtdash.ASK = None
         del os.environ["NBTDASH_PASSWORD_FILE"]
         self.tmp.cleanup()
@@ -464,7 +568,6 @@ class SignInTests(unittest.TestCase):
             def check_auth_password(self, username, password):
                 test.tried.append(password)
                 return paramiko.AUTH_SUCCESSFUL if password == "right" else paramiko.AUTH_FAILED
-        self.open = []
         while True:
             try:
                 sock, _ = self.listener.accept()

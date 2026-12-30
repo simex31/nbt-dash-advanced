@@ -8,13 +8,16 @@ The toolchain is found like nbt-aacp's build: NBT_QNX650, else C:\\QNX650, else 
 QNX_CONFIGURATION, else C:\\Program Files (x86)\\QNX Software Systems, else local/qnxconfig."""
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LIBS = ("libAppFramework.A.so", "libCoreFramework.A.so")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "tools" / "build"))
+from elf_symbols import HMI_LIBS as LIBS, dynamic_symbols  # noqa: E402
 
 
 def host_bin(sdp):
@@ -47,6 +50,10 @@ def main():
     print(f"toolchain: {sdp} ({'qcc found' if qcc else 'no qcc'})")
     if not qcc:
         problems.append(f"no qcc in {host_bin(sdp)}")
+    if qcc:   # the build also calls these (tools/build/idrive_page.py)
+        for name in ("ntox86-g++", "ntox86-nm"):
+            if not shutil.which(name, path=str(host_bin(sdp))):
+                problems.append(f"no {name} in {host_bin(sdp)}")
     conf = find_configuration()
     print(f"license:   {conf} ({'found' if (conf / 'license').is_dir() else 'missing'})")
     if not (conf / "license").is_dir():
@@ -54,9 +61,14 @@ def main():
     for name in LIBS:
         path = ROOT / "local" / "hmi-libs" / name
         ok = path.is_file() and path.read_bytes()[:4] == b"\x7fELF"
-        print(f"library:   {path} ({'found' if ok else 'missing'})")
+        if ok:   # the build takes its imports' providers from these
+            try:
+                ok = bool(dynamic_symbols(path.read_bytes())[1])
+            except (ValueError, struct.error):
+                ok = False
+        print(f"library:   {path} ({'found' if ok else 'missing or without exports'})")
         if not ok:
-            problems.append(f"{name} missing (python installer/nbtdash.py libs copies it from the head unit)")
+            problems.append(f"{name} missing or without exports (python installer/nbtdash.py libs copies it from the head unit)")
     if qcc and (conf / "license").is_dir():
         env = dict(os.environ, QNX_HOST=str(host_bin(sdp).parents[1]), QNX_TARGET=str(sdp / "target" / "qnx6"),
                    QNX_CONFIGURATION=str(conf))

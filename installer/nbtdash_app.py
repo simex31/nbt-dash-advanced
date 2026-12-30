@@ -18,6 +18,7 @@ import os
 import queue
 import subprocess
 import sys
+import sysconfig
 import threading
 from pathlib import Path
 
@@ -179,10 +180,29 @@ def has_paramiko():
         return False
 
 
+def pip_install(run=subprocess.run):
+    """installs paramiko; returns the lines for the log. In a virtual environment into it, else for this user; a Python
+    that the system manages (PEP 668) is left alone"""
+    venv = sys.prefix != sys.base_prefix
+    if not venv and os.path.exists(os.path.join(sysconfig.get_path("stdlib") or "", "EXTERNALLY-MANAGED")):
+        return ["This Python is managed by the system, so pip may not install into it. Use a virtual environment "
+                "(python3 -m venv), the system's paramiko package, or an SSH key."]
+    command = [sys.executable, "-m", "pip", "install"] + ([] if venv else ["--user"]) + ["paramiko>=3.4,<4"]
+    hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    try:
+        p = run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors="replace", **hidden)
+    except Exception as e:  # noqa: BLE001 - whatever happens, the buttons must come back
+        return [f"pip failed: {e}"]
+    last = p.stdout.strip().splitlines()[-1:]
+    return last + ["paramiko installed: restart this app." if p.returncode == 0 else "pip failed; see above."]
+
+
 def self_check(report):
     """is this release whole? For the build (installer/build_release.py): the .exe has no console, so the answer
     goes to a file. Connects to nothing"""
     import faulttexts
+    import gateway_reset  # noqa: F401 - the reboot without SSH imports it only then
     lines, ok = [f"version {nbtdash.version()}"], True
     for app in nbtdash.APPS.values():
         try:
@@ -493,6 +513,10 @@ def main():
                 elif ev[0] == "ask":
                     ev[2].put(messagebox.askyesno(ctl.app().title + " Installer", ev[1] + "\n\nContinue?", icon="warning",
                                                   default="no", parent=root))
+                elif ev[0] == "pip":
+                    for line in ev[1]:
+                        add(line)
+                    set_busy(False)
                 elif ev[0] == "done":
                     _, action, result, error = ev
                     set_busy(False)
@@ -506,6 +530,7 @@ def main():
             pass
         root.after(80, pump)
 
+    install_paramiko = False
     if os.environ.get("NBTDASH_SMOKE"):          # the PC test: open, draw, close
         root.after(int(os.environ.get("NBTDASH_SMOKE_MS", "1500")), root.destroy)
     elif not has_paramiko() and not getattr(sys, "frozen", False):   # the .exe has it inside, and no pip
@@ -513,14 +538,13 @@ def main():
         if messagebox.askyesno("NBT Dash Installer", "To sign in to the head unit with a password, this app needs the "
                                "Python package paramiko.\n\nInstall it now with pip (for your user only)?", parent=root):
             add("Installing paramiko ...")
-            p = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "paramiko>=3.4,<4"],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            add(p.stdout.strip().splitlines()[-1] if p.stdout.strip() else "")
-            add("paramiko installed: restart this app." if p.returncode == 0 else "pip failed; see above.")
+            install_paramiko = True
     add("Pick the app, connect the ENET cable, switch the ignition on, then press Check.")
     if nbtdash.packaged():
         add(f"Version {nbtdash.version()}. Backups, first reads and fault records go to {nbtdash.data_folder()}")
-    set_busy(False)
+    set_busy(install_paramiko)   # no action while pip runs; the window stays alive
+    if install_paramiko:
+        threading.Thread(target=lambda: events.put(("pip", pip_install())), daemon=True).start()
     root.after(80, pump)
     root.mainloop()
     return 0

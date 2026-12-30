@@ -140,6 +140,39 @@ class Reboot(unittest.TestCase):
             self.reboot(None)
         self.assertEqual(gateway.got[:2], [HARD_RESET, HARD_RESET])
 
+    def test_answers_the_alive_check_and_ignores_other_units(self):
+        other = struct.pack(">IH", 5, 1) + b"\x12\xF4\x7F\x11\x22"
+        gateway = Gateway([struct.pack(">IH", 0, 0x12)], [other, answer(b"\x51\x01")])
+        with gateway.found():
+            self.assertEqual(self.reboot(None), "rebooting")
+        self.assertEqual(gateway.got[1], bytes.fromhex("00000002 0013 00 F4"))
+
+    def test_discovery_takes_only_the_gateways_identification(self):
+        ident = struct.pack(">IH", 4, 0x0011) + b"BMW1"
+        replies = [(struct.pack(">IH", 0, 0x0011), ("10.0.0.1", 6811)),   # our own broadcast
+                   (b"some other device", ("10.0.0.2", 6811)), (ident, ("10.0.0.9", 6811))]
+
+        class Udp:
+            def __init__(self, *args): pass
+            def setsockopt(self, *args): pass
+            def bind(self, *args): pass
+            def settimeout(self, t): pass
+            def sendto(self, *args): pass
+            def close(self): pass
+
+            def recvfrom(self, n):
+                if not replies:
+                    raise socket.timeout()
+                return replies.pop(0)
+        with mock.patch.object(gateway_reset.socket, "socket", Udp):
+            self.assertEqual(gateway_reset._discover_gateway(None), "10.0.0.9")
+            self.assertIsNone(gateway_reset._discover_gateway(None))
+
+    def test_a_gateway_error_frame_ends_the_reset(self):
+        gateway = Gateway([struct.pack(">IH", 0, 0x41)])
+        with gateway.found(), self.assertRaisesRegex(nbtdash.Stop, "0041"):
+            self.reboot(None)
+
     def test_no_gateway(self):
         with mock.patch.object(gateway_reset, "_enet_source", lambda host: None), \
                 mock.patch.object(gateway_reset, "_discover_gateway", lambda source: None):

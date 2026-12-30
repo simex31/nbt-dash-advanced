@@ -328,6 +328,22 @@ static void testPetrol() {
     CHECK(!m.dpfScreen() && m.screen() == Model::kEngine);
 }
 
+// iDrive's battery value can be 255, not known (dash.hpp does not pass it on): then the engine unit's figure shows,
+// and it is asked for only while iDrive gives none
+static void testBattery() {
+    Model m;
+    CHECK(m.car("I1 12 known 0F1FA0 D70BX7A0 engine-dde7-bx7.cfg\nI1 18 known 0F14B0 GSB231 gearbox-zf8hp.cfg\n", "profiles"));
+    const unsigned soc = 1u << 11;                                     // battery_soc's place in the file
+    CHECK(!m.get(kBattery).ok && (m.readMask() & soc));
+    CHECK(m.values("V1 5000 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 -1 0 0 750 -1 0 -1 0 -1 0 -1 0\n"));
+    CHECK(m.get(kBattery).ok && m.get(kBattery).tenths == 750);
+    m.hide(1u << kBattery);
+    CHECK(!(m.readMask() & soc));
+    m.hide(0);
+    m.cds(kBattery, 760);                                              // iDrive's own value first
+    CHECK(m.get(kBattery).tenths == 760 && !(m.readMask() & soc));
+}
+
 // a reader value older than ten seconds (or three of its periods) is shown as "--", whatever the record still says
 static void testStale() {
     Model m;
@@ -391,6 +407,7 @@ int main(int argc, char** argv) {
     testFaults();
     testHonestFaults();
     testPetrol();
+    testBattery();
     testBadCar();
     testEngineWait();
     testStale();

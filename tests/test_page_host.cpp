@@ -135,7 +135,18 @@ int main() {
     Dash dash;
     Page page(dispatcher, "test", bundle, bundle, dash);
     assert(page.start());
+    // a clock that failed, or stands before the page's start, proves nothing
+    assert(!proofAge(0, 1000) && !proofAge(999, 1000) && proofAge(1500, 1000) == 500);
     simulated_ms = 4100;
+    bmw::setFocus(true);
+    // the first display: its mark is on the flash once something is drawn. Leaving does not wait for the flash; the
+    // dispatcher takes the mark away
+    tick();
+    assert(access("active", F_OK) == 0);
+    bmw::setFocus(false);
+    assert(access("active", F_OK) == 0);
+    tick();
+    assert(access("active", F_OK) != 0 && access("displayed", F_OK) != 0);
     bmw::setFocus(true);
     tick(4);
     // the ignition guard: no engine speed from iDrive yet, so no reader and no want file, and the page says why
@@ -155,6 +166,9 @@ int main() {
     assert(wrapper_page::readers == 1);
     const std::string want = slurp(files.want);
     assert(want.compare(0, 3, "W1 ") == 0 && want.find(" 65535 0\n") != std::string::npos);
+    send("engine.temperature", "{\"temperature\":{\"engine\":88,\"oil\":102}}");
+    tick();
+    // the page was left and entered again above: the first value may arrive before the feed is asked for again
     send("engine.temperature", "{\"temperature\":{\"engine\":88,\"oil\":102}}");
     tick();
     assert(model(Plan::tiles_first + 2) == dash_page::pairImage(Plan::pair, 0, '8', '8'));
@@ -306,7 +320,7 @@ int main() {
     // Developer: the reader's state; Reboot asks first, then starts nbt_reset once
     bmw::shown(O::developer);
     runSide();
-    assert(!strncmp(bmw::model_texts[O::developer_line], "Reader not running", 18));
+    assert(!strncmp(bmw::model_texts[O::developer_line], "Reader running", 14));
     bmw::shown(O::reboot_ask);
     runSide();
     assert(strstr(bmw::model_texts[O::reboot_line], "Reboot") && resets == 0);
@@ -363,6 +377,18 @@ int main() {
     assert(wrapper_page::readers == tried + 6 && !dash.model().carKnown());
     assert(model(Plan::dial) == unsigned(Plan::level) + 18);
     assert(model(Plan::tiles_first + 1) == unsigned(Plan::caption) + 2 * dash_page::kEngineOil);
+    // only the oil temperature arrives: the property is not asked for again while it does
+    unsigned temperature = 0;
+    while (strcmp(properties[temperature].name, "engine.temperature")) ++temperature;
+    for (unsigned i = 0; i < 2; ++i) send("engine.temperature", "{\"temperature\":{\"engine\":null,\"oil\":102}}");
+    tick();
+    const unsigned gets = properties[temperature].gets;
+    for (unsigned i = 0; i < 6; ++i) {
+        simulated_ms += 900;
+        send("engine.temperature", "{\"temperature\":{\"engine\":null,\"oil\":102}}");
+        bmw::dispatch();
+    }
+    assert(properties[temperature].gets == gets);
     kill(wrapper_page::reader_pid, SIGKILL);
     page.close();
     printf("page life cycle passed; the screen is %u bytes, the page %u\n", unsigned(sizeof(Dash)), unsigned(sizeof(Page)));

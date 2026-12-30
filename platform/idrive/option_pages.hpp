@@ -40,6 +40,7 @@ inline bool first_line(const char* path, char* out, unsigned size) {
 
 // the end of a log: whole lines from the last size - 1 bytes
 inline unsigned tail(const char* path, char* out, unsigned size) {
+    if (!size) return 0;
     out[0] = 0;
     if (size < 2) return 0;
     const int fd = open(path, O_RDONLY);
@@ -77,12 +78,12 @@ inline void version_line(const char* version_file, const char* build_file, char*
 
 class OptionPages {
 public:
-    enum { kMaxJobs = 32 };
+    enum { kMaxJobs = 32, kMaxQueued = kMaxJobs * 8 };   // room for every job's 8: none is dropped
     typedef void (*Run)(void* owner, unsigned job);
 
     OptionPages(Run run, void* owner)
-        : run_(run), owner_(owner), page_(0), clock_(wake, this), task_(*this), count_(0), posted_(false),
-          closing_(false) {
+        : run_(run), owner_(owner), page_(0), clock_(wake, this), task_(*this), queued_(0), count_(0),
+          posted_(false), closing_(false) {
         pthread_mutex_init(&lock_, 0);
         for (unsigned i = 0; i < unsigned(kMaxJobs); ++i) { slots_[i].pages = this; slots_[i].job = i; due_[i] = 0; }
     }
@@ -147,7 +148,9 @@ private:
     Task task_;
     pthread_mutex_t lock_;
     Slot slots_[kMaxJobs];
-    unsigned due_[kMaxJobs];
+    unsigned due_[kMaxJobs];            // how often each job is in the queue
+    unsigned char queue_[kMaxQueued];   // the jobs due, in the order they were asked for
+    unsigned queued_;
     unsigned count_;
     bool posted_, closing_;
 
@@ -171,7 +174,10 @@ private:
         if (job >= unsigned(kMaxJobs)) return;
         pthread_mutex_lock(&lock_);
         const bool ok = !closing_ && page_;
-        if (ok && due_[job] < 8) ++due_[job];   // a held button does not pile up work
+        if (ok && due_[job] < 8 && queued_ < unsigned(kMaxQueued)) {   // a held button does not pile up work
+            ++due_[job];
+            queue_[queued_++] = (unsigned char)job;
+        }
         pthread_mutex_unlock(&lock_);
         if (ok) clock_.arm(0, 0);
     }
@@ -180,9 +186,7 @@ private:
     static void wake(void* context, unsigned) {
         OptionPages& p = *static_cast<OptionPages*>(context);
         pthread_mutex_lock(&p.lock_);
-        bool any = false;
-        for (unsigned i = 0; i < unsigned(kMaxJobs); ++i) any = any || p.due_[i];
-        const bool post = any && !p.closing_ && !p.posted_;
+        const bool post = p.queued_ && !p.closing_ && !p.posted_;
         if (post) p.posted_ = true;
         pthread_mutex_unlock(&p.lock_);
         if (post) poster()(*p.page_, &p.task_);
@@ -190,14 +194,15 @@ private:
 
     // on the dispatcher
     void work() {
-        unsigned jobs[kMaxJobs];
+        unsigned char jobs[kMaxQueued];
         pthread_mutex_lock(&lock_);
-        const bool closing = closing_;
-        for (unsigned i = 0; i < unsigned(kMaxJobs); ++i) { jobs[i] = closing ? 0 : due_[i]; due_[i] = 0; }
+        const unsigned n = closing_ ? 0 : queued_;
+        memcpy(jobs, queue_, n);
+        queued_ = 0;
+        for (unsigned i = 0; i < unsigned(kMaxJobs); ++i) due_[i] = 0;
         posted_ = false;
         pthread_mutex_unlock(&lock_);
-        for (unsigned i = 0; i < unsigned(kMaxJobs); ++i)
-            for (unsigned n = 0; n < jobs[i]; ++n) { ++count_; run_(owner_, i); }
+        for (unsigned i = 0; i < n; ++i) { ++count_; run_(owner_, jobs[i]); }
     }
 };
 

@@ -1321,6 +1321,7 @@ void drawGuard() {
         long long t = 0;
         idle(a, t, 3000, 812, up());
         CHECK(a.state() == hud::App::kListening && log.has("draw-attempt could not be written"));
+        CHECK(a.guardFailed());                                        // main.cpp then removes the draw file
         for (size_t i = 0; i < out.v.size(); ++i) CHECK(out.v[i].fblock != hud::kTerminal);
         // switched on again: the mark is tried once more, and still nothing is drawn without it
         const size_t lines = log.v.size();
@@ -1339,9 +1340,79 @@ void drawGuard() {
     }
 }
 
+// the dial on a cluster that takes nothing without confirmation: its errors 04, one byte each and late, are about the
+// form, so the dial stays; and its confirmed shapes hold nbt_cluster off as the bar does
+void dialConfirmed() {
+    hud::World w = up(); w.gear = 8;
+    {
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C';
+        hud::App a(o, out, log); long long t = 0;
+        std::vector<std::pair<long long, hud::In> > due;
+        size_t seen = 0;
+        for (; t < 30000; t += 20) {
+            if (t % 100 == 0) a.take(rpm(1000 + int(t / 200 % 20) * 200), t);
+            a.step(w, t);
+            for (; seen < out.v.size(); ++seen) {
+                hud::In m = answer(out.v[seen]);
+                const bool start = out.v[seen].op == hud::kOpStart;
+                if (start) { m.op = hud::kOpError; m.data.assign(1, 0x04); }
+                due.push_back(std::make_pair(t + (start ? 1500 : 200), m));
+            }
+            for (size_t i = 0; i < due.size(); ++i) if (due[i].first == t) a.take(due[i].second, t);
+        }
+        CHECK(a.confirm() == hud::kConfirmNeeded && a.dialDrawn() && !log.has("refuses the dial's shapes"));
+        CHECK(a.terminal().foreign() == 0 && a.terminal().shapeErrors() == 0 && a.state() == hud::App::kDrawing);
+    }
+    {
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = 'C'; o.barAck = true;
+        hud::App a(o, out, log); long long t = 0;
+        for (int i = 0; i < 25; ++i) idle(a, t, t + 200, 1000 + i * 200, w, &out);
+        hud::World nav = w; nav.navActive = true;
+        idle(a, t, t + 1000, 3000, nav, &out);
+        CHECK(log.has("HUD: Route start"));
+    }
+}
+
+void smallThings() {
+    {   // a line with a mistake changes nothing
+        hud::Options o; std::string why;
+        CHECK(!hud::parseOptionLine("--get-rpm --max-rpm 99", o, why) && !o.getRpm && o.maxRpm == 6000);
+    }
+    {   // somebody else's error is not counted as ours; a text's two answers to us are two, its copy for another is none
+        Lines log; hud::Terminal term;
+        hud::In other = foreign(0x210, 0x10); other.op = hud::kOpError; other.data.assign(1, 0x0C);
+        term.take(other, 0, log);
+        CHECK(term.errors() == 0 && log.v.empty());
+        const hud::Out wide = hud::textUtf16(0x0101, 0x10, "1"), narrow = hud::textLatin1(0x0101, 0x10, "1");
+        term.sent(wide, 100); term.sent(narrow, 100);
+        term.take(answer(wide), 200, log); term.take(answer(narrow), 201, log);
+        hud::In copy = answer(narrow); copy.dst = 0x2021;
+        term.take(copy, 202, log);
+        CHECK(term.acks() == 2 && term.foreign() == 0);
+    }
+    {   // the receiver EngineSpeed2 was counted for goes away: counted for another one
+        Lines log; hud::VehicleFeed feed;
+        feed.take(rpm(800), 0, log); feed.take(rpm(800, 0x2021), 0, log);
+        feed.take(rpm(900, 0x2021), 100, log);
+        CHECK(feed.rpm() == 800 && feed.rpmCount() == 1);
+        feed.take(rpm(1000, 0x2021), 600, log);
+        CHECK(feed.rpm() == 1000 && feed.rpmMs() == 600 && feed.rpmCount() == 2);
+    }
+    {   // the wall clock set back: the route is not over for that
+        hud::NavSeen nav;
+        CHECK(nav.take(true, 10000, 0));
+        CHECK(nav.take(false, 6400, 100) && nav.take(false, 6405, 5100) && nav.take(true, 6406, 5900));
+        CHECK(!nav.take(false, 6420, 20000));              // ended by itself: at once
+        CHECK(!nav.take(false, 100, 21000));               // nothing to hold
+        CHECK(nav.take(true, 110, 22000) && !nav.take(false, 111, 23000));   // refreshed since: an end at once
+    }
+}
+
 }
 
 int main() {
+    dialConfirmed();
+    smallThings();
     decoding();
     options();
     listenOnly();

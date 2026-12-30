@@ -27,6 +27,7 @@ class Panel:
         assert 0 <= x <= (split_screen.WIDTH if self.split else 1024) - w and 0 <= y <= 374 - h
         if model not in self.spots:
             models = self.tree.find(".//models")
+            assert all(node.get("id") != str(model) for node in models), f"model id {model} is taken"
             ET.SubElement(models, "imageIdModel", id=str(model), imageId=str(image))
             self.spots[model] = (w, h), {}
         size, places = self.spots[model]
@@ -41,7 +42,10 @@ class Panel:
             places[True] = x+dx, y+dy
 
     def widgets(self):
+        used = {node.get("id") for group in self.tree.iter("components") for node in group.iter()
+                if node.tag != "property"}
         for model, ((w, h), places) in self.spots.items():
+            assert str(100 + model) not in used, f"component id {100 + model} is taken"
             widget = ET.SubElement(self.items, "image", id=str(100 + model), model=str(model))
             props = ET.SubElement(widget, "properties")
             for key, value in ((1, "true"), (2, "false"), (3, "true"), (39, 0), (9, w), (10, h)):

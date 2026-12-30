@@ -17,9 +17,10 @@ inline int new_apps(int flags) {
 
 // true for the first app only
 inline bool first_new_app(uint64_t started) {
-    int fd = new_apps(O_WRONLY | O_CREAT | O_EXCL);
+    // each app appends its own start in one write, so apps that start together do not overwrite one another
+    int fd = new_apps(O_WRONLY | O_CREAT | O_EXCL | O_APPEND);
     const bool first = fd >= 0;
-    if (!first) fd = new_apps(O_WRONLY);
+    if (!first) fd = new_apps(O_WRONLY | O_APPEND);
     if (fd < 0) return false;
     const bool written = write(fd, &started, sizeof started) == ssize_t(sizeof started);
     close(fd);
@@ -27,12 +28,13 @@ inline bool first_new_app(uint64_t started) {
 }
 
 inline uint64_t last_new_app(uint64_t own) {
-    uint64_t last = own;
+    uint64_t last = own, started = 0;
     const int fd = new_apps(O_RDONLY);
     if (fd < 0) return own;
-    const bool known = read(fd, &last, sizeof last) == ssize_t(sizeof last);
+    while (read(fd, &started, sizeof started) == ssize_t(sizeof started))
+        if (started > last) last = started;
     close(fd);
-    return known && last > own ? last : own;
+    return last;
 }
 }
 #endif

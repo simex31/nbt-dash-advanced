@@ -20,7 +20,7 @@ for f in main most_link; do
     "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi -c apps/nbt-dash/reader/$f.cpp -o "$out/$f.o"
 done
 "$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/main.o" "$out/most_link.o" platform/most-dsi/most/client.cpp \
-    platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_dash_reader_most" 2>/dev/null
+    platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_dash_reader_most"
 # the MOST client's joining of segmented messages, and the reboot's frames
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi tests/test_most_reassembler.cpp -o "$out/test_most_reassembler"
 "$out/test_most_reassembler"
@@ -28,7 +28,7 @@ done
 "$out/test_hsfz"
 # the page: its model and view, then its whole life in the platform with iDrive stood in
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_page_model.cpp -o "$out/test_page_model"
-"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_fault_book.cpp -o "$out/test_fault_book"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_fault_book.cpp -lpthread -o "$out/test_fault_book"
 "$out/test_fault_book"
 "$out/test_page_model"
 "$CXX" -std=gnu++11 -Wall -Wextra -Werror -Wno-missing-field-initializers -I. tests/test_page_host.cpp -lpthread -o "$out/test_page_host"
@@ -48,7 +48,7 @@ fi
 "$out/test_hud"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi -c apps/nbt-hud/main.cpp -o "$out/hud_main.o"
 "$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" platform/most-dsi/most/client.cpp \
-    platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_hud_most" 2>/dev/null
+    platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_hud_most"
 "$CXX" -std=gnu++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Wno-missing-field-initializers -I. \
     tests/test_hud_page_host.cpp -lpthread -o "$out/test_hud_page_host"
 (cd "$out" && ./test_hud_page_host > hud_page.log 2>&1) || { cat "$out/hud_page.log"; exit 1; }
@@ -66,6 +66,9 @@ python3 -B tests/test_app.py > "$out/app.log" 2>&1 || { cat "$out/app.log"; exit
 python3 -B tests/test_reboot.py > "$out/reboot.log" 2>&1 || { cat "$out/reboot.log"; exit 1; }
 python3 -B tests/test_release.py > "$out/release.log" 2>&1 || { cat "$out/release.log"; exit 1; }
 echo "installer, window app, reboot and release tests passed"
+# the two apps as they are installed side by side: names, connector ids and, when built, the payloads
+python3 -B tests/test_payloads.py > "$out/payloads.log" 2>&1 || { cat "$out/payloads.log"; exit 1; }
+echo "payload tests passed"
 # the head-unit build's plugin check: no code before the startup guard, no unexpected library, the entry exported
 python3 -B tests/test_build_checks.py > "$out/build_checks.log" 2>&1 || { cat "$out/build_checks.log"; exit 1; }
 echo "build check tests passed"

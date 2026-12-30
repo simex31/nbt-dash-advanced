@@ -6,13 +6,14 @@
 #include <assert.h>
 
 namespace bmw {
+void bmw_free(void*) {}
 class IDispatcher {};
 class Bundle {};
 // the page's own thread is this test's main thread
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static Runnable* queued;
 static FocusHandler focus, ok;
-static unsigned opened, closed, writes;
+static unsigned opened, closed, writes, posts;
 static char texts[20][80];
 
 template<class T> BasicString<T>::BasicString(const T* text) : characters_(const_cast<T*>(text)) {}
@@ -34,6 +35,7 @@ void PluginApp::post(Runnable* task, unsigned delay_ms) {
     assert(!delay_ms);
     pthread_mutex_lock(&mutex);
     queued = task;
+    ++posts;
     pthread_mutex_unlock(&mutex);
 }
 bool PluginApp::updateModel(unsigned model, const char* text) {

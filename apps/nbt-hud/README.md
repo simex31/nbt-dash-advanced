@@ -116,7 +116,7 @@ When a route starts, its fields are hidden after 3 s, and only if nobody else dr
 **Draw guard.** The startup guard only proves the app's start, so drawing proves itself too: `draw-attempt` is written
 before the first command, and `draw-proven` after 2 minutes of drawing. If the head unit or the car goes off before
 that, the HUD rpm is off at the next start; switch it on again for one more try. Gear B and Gear C have a guard of
-their own that works the same way.
+their own that works the same way. If `draw-attempt` cannot be written, nothing is drawn and the HUD rpm is switched off.
 
 **The dial (Gear C)** has 12 segments up to Bar max rpm. It is redrawn only when a segment or the gear changes and the
 send queue is empty, up to about twice a second. If the cluster refuses its shapes twice, the bar comes back until the

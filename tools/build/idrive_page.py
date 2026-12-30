@@ -9,7 +9,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from elf_symbols import HMI_LIBS, RUNTIME_LIBS, check_plugin, dynamic_symbols
+from elf_symbols import HMI_LIBS, PROGRAMS, RUNTIME_LIBS, check_plugin, check_program, dynamic_symbols
 from first_start_notice import with_notice
 import qnx_toolchain as qnx
 
@@ -37,19 +37,20 @@ def build_reset(stage):
 
 def build_library(args, target, sources):
     env = os.environ.copy()
-    host = args.sdp / "host/win32/x86"
+    host = args.sdp / "host" / ("win32" if qnx.WINDOWS else "linux") / "x86"
+    exe = ".exe" if qnx.WINDOWS else ""
     env.update(QNX_HOST=str(host), QNX_TARGET=str(args.sdp / "target/qnx6"))
     env["PATH"] = str(host / "usr/bin") + os.pathsep + env["PATH"]
     libs = [args.fw / name for name in HMI_LIBS]
     libs += [args.sdp / "target/qnx6/x86/lib" / name for name in RUNTIME_LIBS]
-    compiler = host / "usr/bin/ntox86-g++.exe"
+    compiler = host / "usr/bin" / ("ntox86-g++" + exe)
     subprocess.run([
         compiler, "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC", "-fvisibility=hidden",
         "-fno-exceptions", "-fno-rtti", "-shared", "-nostdlib", "-Wl,-s,-z,defs",
         "-Wl,-soname," + target.name, "-I", REPOSITORY, *sources,
         *libs, "-o", target,
     ], env=env, check=True)
-    return host / "usr/bin/ntox86-nm.exe", libs
+    return host / "usr/bin" / ("ntox86-nm" + exe), libs
 
 
 def write_build_id(target):
@@ -77,6 +78,11 @@ def write_symbols(library, nm, providers, output):
             raise ValueError("Unresolved import: " + symbol)
         rows.append(f"{provider} {symbol}\n")
     problems = check_plugin(library, providers)
+    # the app's programs, built into the same folder before the page
+    for name in PROGRAMS:
+        program = library.parent / name
+        if program.is_file():
+            problems += check_program(program)
     if problems:
         raise ValueError("; ".join(problems))
     output.write_text("".join(rows), encoding="ascii")

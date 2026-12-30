@@ -144,6 +144,8 @@ class Layout:
         self.probe_log = r + "-probe.log"
         self.stop = r + "-stop"                # NBT HUD: its service ends at once when this appears
         self.hmi_lib = root + "/opt/hmi/lib"
+        # on every original NBT; nbt-aacp's installer (preflight) tells one from an NBT Evo or another unit by it
+        self.nbt_player = root + "/opt/mm/bin/NmeCmdLine"
 
 
 # the page's startup guard (platform/idrive/startup_guard.hpp and platform/wrapper-page/session.hpp): "attempt" marks an
@@ -182,14 +184,31 @@ def saved_password():
         return None
 
 
+def private_folder(path):
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path == Path.home() / ".nbtdash":   # one made by an earlier version; never a folder someone else chose
+        try:
+            os.chmod(str(path), 0o700)
+        except OSError:
+            pass
+
+
 def remember_password(password):
     path = password_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_folder(path.parent)
     temp = path.with_name(path.name + ".new")
-    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # only this user may read it
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(password + "\n")
-    os.replace(str(temp), str(path))
+    try:
+        temp.unlink()   # a leftover or a link: the file below is always a new one, with its own mode
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(password + "\n")
+        os.replace(str(temp), str(path))
+    except OSError:
+        temp.unlink()   # never leave the password in a second file
+        raise
 
 
 def forget_password():
@@ -201,13 +220,19 @@ def forget_password():
 
 
 # the NBT's SSH server is old: current OpenSSH (Windows 10/11, macOS) refuses its host key and MAC unless allowed
-# again (nbt-aacp docs/WORKFLOW.md). Only options OpenSSH has known for years, so an older ssh does not reject them.
-LEGACY_SSH = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "MACs=+hmac-sha1"]
+# again (nbt-aacp docs/WORKFLOW.md). Only options OpenSSH has known for years, so an older ssh does not reject them:
+# PubkeyAcceptedKeyTypes is the old name of PubkeyAcceptedAlgorithms, which a newer ssh still takes.
+LEGACY_SSH = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "MACs=+hmac-sha1", "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa"]
 
 
 def ssh_args(ip, port, user, command, batch):
     return ["ssh", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new"] + LEGACY_SSH + \
-        ["-p", str(port)] + (["-o", "BatchMode=yes"] if batch else []) + [f"{user}@{ip}", command]
+        ["-p", str(port)] + (["-o", "BatchMode=yes"] if batch else []) + ["--", f"{user}@{ip}", command]
+
+
+def no_console(batch):
+    """the window app on Windows: without this each ssh flashes a console window"""
+    return {"creationflags": subprocess.CREATE_NO_WINDOW} if batch and os.name == "nt" else {}
 
 
 OUTPUT_ENDS_S = 5   # how long a command's output may still come after its exit status
@@ -239,7 +264,10 @@ def drain(channel, timeout):
             time.sleep(0.01)
     while channel.recv_ready():   # what came with the exit status
         out.append(channel.recv(65536))
-    return channel.recv_exit_status(), b"".join(out)
+    code = channel.recv_exit_status()
+    if code == -1:   # paramiko's answer when the channel closed without one, as when the cable is pulled
+        raise Lost("The connection to the head unit ended in the middle of a command")
+    return code, b"".join(out)
 
 
 def known_hosts_file():
@@ -260,7 +288,7 @@ class HostKeys:
 def save_host_keys(client):
     path = known_hosts_file()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        private_folder(path.parent)
         client.save_host_keys(str(path))
     except OSError as e:
         print(f"  [!] the head unit's SSH key could not be kept in {path}: {e}")
@@ -289,7 +317,7 @@ class SshTransport:
         ip, port, user = self.target
         for p in ([port] if port else [22, 31]):
             args = ssh_args(ip, p, user, "true", self.batch)
-            if subprocess.run(args, timeout=120).returncode == 0:
+            if subprocess.run(args, timeout=120, **no_console(self.batch)).returncode == 0:
                 self.target = (ip, p, user)
                 return
         raise Stop(f"Cannot connect to {ip} over SSH (ports {port or '22, 31'})")
@@ -311,10 +339,13 @@ class SshTransport:
                 raise Stop(f"{known_hosts_file()} is damaged ({e}). Delete it and try again.")
             while True:
                 try:
+                    # the old server signs with SHA-1 RSA only; this is for our key, the host key check is unchanged
                     client.connect(ip, port=p, username=user, password=password, timeout=10, look_for_keys=True,
-                                   allow_agent=True)
+                                   allow_agent=True,
+                                   disabled_algorithms={"pubkeys": ["rsa-sha2-512", "rsa-sha2-256"]})
                     self.client = client
                     self.used_password = password
+                    client.get_transport().set_keepalive(15)   # a pulled cable is noticed
                     return
                 except paramiko.BadHostKeyException:
                     # before the password was sent. Another car at the same address, or new software, is the usual reason
@@ -342,16 +373,20 @@ class SshTransport:
 
     def run(self, command, stdin=b"", timeout=60):
         if self.client:
-            chan_in, chan_out, _ = self.client.exec_command(command, timeout=timeout)
-            if stdin:
-                chan_in.write(stdin)
-            channel = chan_in.channel
-            channel.shutdown_write()
-            return drain(channel, timeout)
+            import paramiko
+            try:
+                chan_in, chan_out, _ = self.client.exec_command(command, timeout=timeout)
+                if stdin:
+                    chan_in.write(stdin)
+                channel = chan_in.channel
+                channel.shutdown_write()
+                return drain(channel, timeout)
+            except (paramiko.SSHException, EOFError, OSError) as e:
+                raise Lost(f"The connection to the head unit failed: {e or type(e).__name__}")
         ip, port, user = self.target
         args = ssh_args(ip, port or 22, user, command, self.batch)
         try:
-            p = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, timeout=timeout)
+            p = subprocess.run(args, input=stdin, stdout=subprocess.PIPE, timeout=timeout, **no_console(self.batch))
         except subprocess.TimeoutExpired:
             raise Lost(f"No answer from the head unit within {timeout} s")
         if p.returncode == 255:
@@ -387,35 +422,87 @@ def own_path(layout, path):
     return folder == layout.ram and name.startswith(layout.app.ram)
 
 
+OPERATORS = "();<>|&"
+
+
+class Quoted(str):
+    """a word with a quoted part: to sh it is never a keyword or an assignment"""
+
+
+def shell_tokens(command):
+    """[(text, is_operator)] of one command line, as sh reads it. Not shlex: it forgets what was quoted, so '&&' passed
+    for a separator, and it takes a # in the middle of a word for a comment. ValueError for what is never sent"""
+    tokens, word, quoted, i, end = [], None, False, 0, len(command)
+
+    def close():
+        # the whole word: a quoted piece of a longer name, as shlex.quote writes a ', is just part of it
+        if word is not None:
+            if quoted and word and all(x in OPERATORS for x in word):
+                raise ValueError("a quoted shell operator")
+            tokens.append((Quoted(word) if quoted else word, False))
+
+    while i < end:
+        c = command[i]
+        if c in " \t" or c in OPERATORS:
+            close()
+            word, quoted = None, False
+            j = i + 1
+            if c in OPERATORS:
+                while j < end and command[j] in OPERATORS:
+                    j += 1
+                tokens.append((command[i:j], True))
+            i = j
+            continue
+        if c == "#" and word is None:
+            raise ValueError("a comment")
+        word = word or ""
+        if c in "'\"":
+            j = command.find(c, i + 1)
+            if j < 0:
+                raise ValueError("a quote that is not closed")
+            part = command[i + 1:j]
+            if c == '"' and any(x in part for x in "`$\\"):
+                raise ValueError("a variable, a command substitution or an escape")
+            quoted = True
+            word += part
+            i = j + 1
+            continue
+        if c in "`$\\":
+            raise ValueError("a variable, a command substitution or an escape")
+        word += c
+        i += 1
+    close()
+    return tokens
+
+
 def refused(command, layout):
     """why a command may not go to the head unit, or None. Before anything is sent, as nbt-aacp's installer does
     (its refused(), docs/CAR-SAFETY.md): no change outside the app's own places, no "." or "..", wildcard, variable or
     command substitution in a command, no program the installer does not run itself (so no kill, slay or shutdown),
     and only the shell operators && ; and the > of an upload"""
-    if any(c in command for c in "`$\n\r\0"):
-        return "a variable, a command substitution or a line break"
+    if any(c in command for c in "\n\r\0"):
+        return "a line break"
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        tokens = list(lexer)
+        tokens = shell_tokens(command)
     except ValueError as e:
-        return f"cannot be read ({e})"
+        return str(e)
     commands, current = [], []
-    for token in tokens:
-        if token in ("&&", ";"):
+    for token, operator in tokens:
+        if operator and token in ("&&", ";"):
             commands.append(current)
             current = []
-        elif token and set(token) <= set("();<>|&") and token != ">":
+        elif operator and token != ">":
             return f"the shell operator {token}"
         else:
             current.append(token)
     commands.append(current)
     for words in commands:
-        while words and words[0] in KEYWORDS:
+        while words and words[0] in KEYWORDS and not isinstance(words[0], Quoted):
             words = words[1:]
         if not words or words == ["fi"]:
             continue
-        while words and "=" in words[0] and words[0].split("=", 1)[0] in ENVIRONMENT:
+        while (words and not isinstance(words[0], Quoted) and "=" in words[0]
+               and words[0].split("=", 1)[0] in ENVIRONMENT):
             words = words[1:]
         if not words:
             return "an assignment without a program"
@@ -540,6 +627,11 @@ def confirm(question, assume):
 
 # ---------------------------------------------------------------- payload
 
+def plain_name(name):
+    """a file name the installer writes or removes: nothing that leaves its folder, here or on the head unit"""
+    return name not in ("", ".", "..") and not name.startswith("-") and not any(c in name for c in "/\\:\0\n\r*?[]{}~")
+
+
 def load_payload(folder):
     """payload.json: {"files": {"name": {"mode": "0755"}, ...}} next to the files the build made"""
     folder = Path(folder)
@@ -549,10 +641,13 @@ def load_payload(folder):
     files = json.loads(spec.read_text())["files"]
     out = {}
     for name, info in files.items():
-        if "/" in name or name in GUARD_FILES or name in (MANIFEST, VERSION) or name.endswith(".new"):
-            raise Stop(f"payload.json names a file the installer will not write: {name}")
+        if (not plain_name(name) or name in GUARD_FILES or name in (MANIFEST, VERSION) or name.endswith(".new")):
+            raise Stop(f"payload.json names a file the installer will not write: {name!r}")
+        mode = info.get("mode", "0644")
+        if not isinstance(mode, str) or not re.fullmatch(r"0?[0-7]{3}", mode):
+            raise Stop(f"payload.json gives {name} a mode the installer will not set: {mode!r}")
         data = (folder / name).read_bytes()
-        out[name] = (data, info.get("mode", "0644"))
+        out[name] = (data, mode)
     if not out:
         raise Stop("payload.json lists no files")
     return out
@@ -567,8 +662,12 @@ def check(car, payload=None, need_qnx=True):
         _, out = car.run("uname -a", check=False)
         if b"QNX" not in out:
             problems.append("this is not a QNX head unit")
+        if not car.test("-x", car.l.nbt_player):
+            problems.append(f"{car.l.nbt_player} is missing: not an original NBT (NBT Evo and others are not supported)")
     if not car.test("-d", car.l.plugins):
         problems.append(f"{car.l.plugins} is missing: not an original NBT, or not reachable")
+    elif not car.test("-w", car.l.plugins):
+        problems.append(f"{car.l.plugins} cannot be written")
     if car.test("-L", car.l.home):
         problems.append(f"{car.l.home} is a symbolic link")
     if not car.test("-d", car.l.ram):
@@ -620,17 +719,29 @@ def plugin_clashes(car, payload):
 
 def walk(car, remote, local):
     count = 0
-    local.mkdir(parents=True, exist_ok=True)
+    try:
+        local.mkdir(parents=True, exist_ok=True)
+    except OSError as e:   # a name this computer's file system does not take
+        print(f"  [!] not saved: {remote} ({e})")
+        return 0
     for name in car.ls(remote):
         path = posixpath.join(remote, name)
+        # a plain name on the head unit can leave the backup folder here: \ and C: on Windows
+        if "/" in name or (os.name == "nt" and ("\\" in name or ":" in name)):
+            print(f"  [!] not saved, its name is not a file name on this computer: {path}")
+            continue
         kind = car.kind(path)
         if kind == "L":
             continue
         if kind == "D":
             count += walk(car, path, local / name)
         elif kind == "F":
-            (local / name).write_bytes(car.read(path))
-            count += 1
+            data = car.read(path)
+            try:
+                (local / name).write_bytes(data)
+                count += 1
+            except OSError as e:   # a name this computer's file system does not take
+                print(f"  [!] not saved: {path} ({e})")
         else:
             print(f"  [!] not saved, neither a file nor a folder: {path}")
     return count
@@ -690,12 +801,11 @@ def probe(car, payload_dir, saved_to, assume):
                    "each dashboard value once and their fault codes once. Read only, nothing is cleared or written to "
                    "the car's units. Ignition on, about a minute.", assume):
         raise Stop("Cancelled. Nothing was run.")
-    folder = car.l.home
+    folder = car.l.home if installed else car.l.probe_dir
+    if not installed and car.test("-L", folder):   # before the try: what stopped us is not removed afterwards
+        raise Stop(f"{folder} is a symbolic link. Stopping.")
     try:
         if not installed:
-            folder = car.l.probe_dir
-            if car.test("-L", folder):
-                raise Stop(f"{folder} is a symbolic link. Stopping.")
             car.run(f"rm -rf {q(folder)} && mkdir -p {q(folder)}")
             for name, (data, mode) in sorted(payload.items()):
                 car.write(name, data, mode, folder=folder)
@@ -721,6 +831,18 @@ def probe(car, payload_dir, saved_to, assume):
     return code
 
 
+def installed_files(car):
+    """name -> SHA-256 from the installed manifest; {} without one, None when it cannot be read"""
+    path = posixpath.join(car.l.home, MANIFEST)
+    if not car.test("-f", path):
+        return {}
+    try:
+        files = json.loads(car.read(path))["files"]
+        return {n: d for n, d in files.items() if plain_name(n)}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def install(car, payload, assume, need_qnx=True):
     problems = check(car, payload, need_qnx)
     if problems:
@@ -732,12 +854,19 @@ def install(car, payload, assume, need_qnx=True):
         car.run(f"mkdir -p {q(car.l.home)}")
     car.remove("armed")          # switched off first: nothing runs while files change
     sums = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in payload.items()}
+    # files of the last install that this one no longer has; only plain names the installer itself could have written
+    own = car.l.app.own_files + car.l.app.proofs + GUARD_FILES + (MANIFEST, VERSION)
+    stale = {n: d for n, d in (installed_files(car) or {}).items()
+             if n not in sums and n not in own}
     try:
         # first what will be here: an uninstall after an interrupted copy then knows the app's files
-        car.write(MANIFEST, json.dumps({"files": sums, "complete": False}, indent=1).encode())
+        car.write(MANIFEST, json.dumps({"files": dict(stale, **sums), "complete": False}, indent=1).encode())
         for name, (data, mode) in sorted(payload.items()):
             car.write(name, data, mode)
             print(f"  [ok] {name}  ({len(data)} bytes, read back identical)")
+        for name in sorted(stale):
+            car.remove(name)
+            print(f"  [ok] {name} removed: no longer part of the app")
     except Stop as e:
         raise Stop(f"{e}\nThe app stays switched off (not armed), so it will not start.")
     for name in GUARD_FILES + car.l.app.proofs:
@@ -763,8 +892,13 @@ def verify(car):
     """the installed files against the manifest; returns a list of problems"""
     if not car.test("-f", posixpath.join(car.l.home, MANIFEST)):
         return ["no manifest: not installed by this installer, or installation unfinished"]
-    manifest = json.loads(car.read(posixpath.join(car.l.home, MANIFEST)))
-    files = manifest["files"]
+    try:
+        manifest = json.loads(car.read(posixpath.join(car.l.home, MANIFEST)))
+        files = dict(manifest["files"].items())
+        if not all(plain_name(n) for n in files):
+            raise ValueError("a name the installer does not write")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ["the manifest is damaged: install again"]
     problems = [] if manifest.get("complete", True) else ["the installation was not finished: install again"]
     for name, digest in files.items():
         path = posixpath.join(car.l.home, name)
@@ -812,6 +946,8 @@ def set_enabled(car, on, assume):
     if not car.test("-d", car.l.home):
         raise Stop(f"{car.l.title} is not installed.")
     if on:
+        if car.test("-e", car.l.pending):
+            raise Stop("An uninstall is unfinished: restart the head unit, then run 'uninstall'.")
         problems = verify(car)
         if problems:
             raise Stop("Not switching on a damaged install: " + "; ".join(problems))
@@ -854,8 +990,10 @@ def uninstall(car, assume):
     managed = set(GUARD_FILES) | {MANIFEST, VERSION} | {n + ".tmp" for n in GUARD_FILES} | {n for n in present if n.endswith(".new")}
     written = car.l.app.own_files + car.l.app.proofs   # a .tmp of these is left when the power goes during a write
     managed |= set(written) | {n + ".tmp" for n in written}
-    if car.test("-f", posixpath.join(car.l.home, MANIFEST)):
-        managed |= set(json.loads(car.read(posixpath.join(car.l.home, MANIFEST)))["files"])
+    listed = installed_files(car)
+    if listed is None:
+        print("  [!] The manifest is damaged: only the files known without it are removed. 'install' writes a new one.")
+    managed |= set(listed or ())
     unknown = sorted(set(present) - managed)
     if not confirm(f"Remove the files of {car.l.title} from {car.l.home}.", assume):
         raise Stop("Cancelled. Nothing was changed.")
@@ -959,6 +1097,8 @@ def unproven(car):
         for title, attempt, proven in ((app.title, "attempt", "proven"), (app.title + "'s HUD rpm", "draw-attempt", "draw-proven"),
                                        (app.title + "'s Gear B", "gear-attempt", "gear-proven"),
                                        (app.title + "'s Gear C", "dial-attempt", "dial-proven")):
+            if attempt != "attempt" and attempt not in app.proofs:   # this app has no such proof: nothing to ask
+                continue
             if car.test("-e", posixpath.join(home, attempt)) and not car.test("-e", posixpath.join(home, proven)):
                 found.append(title)
     if any(car.test("-e", posixpath.join(car.l.ram, mark)) for mark in SLOT_MARKS):

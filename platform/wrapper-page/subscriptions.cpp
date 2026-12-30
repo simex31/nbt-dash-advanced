@@ -51,6 +51,10 @@ void Page::subscribe() {
     for (unsigned i = 0; add && i < routeCount_; ++i) {
         const Feed& spec = routes_[i].feed;
         if (!spec.property) continue;
+        pthread_mutex_lock(&lock_);
+        const bool closing = closing_;   // close() does not wait for this loop without end
+        pthread_mutex_unlock(&lock_);
+        if (closing) break;
         bmw::BasicString<char> name(spec.property);
         bmw::CdsDelegate handler = {&routes_[i], receive};
         cdsAddPropertyChangedEventHandler(name, spec.interval_ms, handler);
@@ -76,7 +80,9 @@ void Page::requestCurrent() {
         pthread_mutex_lock(&lock_);
         const uint64_t now = page_runtime::now_ms();
         expireGet(i, now);
-        const uint64_t stamp = i < builtins ? samples_[i].stamp : routes_[i].received_ms;
+        uint64_t stamp = i < builtins ? samples_[i].stamp : routes_[i].received_ms;
+        // one property carries both temperatures, and a car may send only the oil's
+        if (i == coolant && samples_[oil].stamp > stamp) stamp = samples_[oil].stamp;
         const bool ask = shown_ && started_ && !failed_ && !closing_ &&
                          routes_[i].poll.due(now, stamp, spec.quiet_ms);
         pthread_mutex_unlock(&lock_);
@@ -104,7 +110,7 @@ bool Page::receive(void* object, const bmw::BasicString<unsigned short>& value) 
     pthread_mutex_lock(&p.lock_);
     unsigned notify = 0;
     const uint64_t now = page_runtime::now_ms();
-    if (!p.closing_ || route.index < builtins) p.expireGet(route.index, now);
+    if (!p.closing_) p.expireGet(route.index, now);
     const bool fresh = route.poll.answered();
     const bool accept = fresh && now && p.shown_ && p.started_ && !p.closing_ && !p.failed_;
     if (accept && route.index >= builtins) {

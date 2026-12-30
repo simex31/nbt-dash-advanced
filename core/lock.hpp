@@ -17,8 +17,10 @@ namespace dash {
 
 enum { kLockRetries = 6, kLockRetryMs = 6500 };
 
-// does this process hold the lock? Only asks, takes nothing
+// does that process hold the lock? Only asks, takes nothing. Not for a caller that holds the lock itself: closing any
+// descriptor of the file drops every fcntl lock the process has on it (asking about its own pid opens nothing)
 inline bool lockHeldBy(pid_t pid, const char* path = NBT_DASH_SHARED_LOCK) {
+    if (pid == getpid()) return false;
     const int fd = open(path, O_RDONLY);
     if (fd < 0) return false;
     struct flock l;

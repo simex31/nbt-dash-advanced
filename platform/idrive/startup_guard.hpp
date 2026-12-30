@@ -48,7 +48,14 @@ inline bool write_file(const char* directory, const char* path, const char* temp
     if (fd < 0) return false;
     size_t length = 0;
     while (text[length]) ++length;
-    const bool written = write(fd, text, length) == ssize_t(length) && fsync(fd) == 0;
+    size_t done = 0;
+    while (done < length) {
+        const ssize_t n = write(fd, text + done, length - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += size_t(n);
+    }
+    const bool written = done == length && fsync(fd) == 0;
     const bool closed = close(fd) == 0;
     if (written && closed && rename(temporary, path) == 0) {
         sync_directory(directory);
@@ -85,13 +92,20 @@ inline bool allow(const Paths& paths, const char*& decision) {
         else decision = disabled ? "skip: unproven attempt; disabled" :
                                   "skip: unproven attempt; disabled write failed";
     } else if (access(paths.armed, F_OK) != 0) decision = "skip: not armed";
-    else if (!mark(paths.directory, paths.attempt, paths.attempt_tmp)) decision = "skip: attempt write failed";
-    else {
+    else if (!mark(paths.directory, paths.attempt, paths.attempt_tmp)) {
+        // the mark may be in place although its last flush failed: nothing loads, so the next boot must not count it
+        if (unlink(paths.attempt) == 0) sync_directory(paths.directory);
+        decision = "skip: attempt write failed";
+    } else {
         const int fd = open(paths.loaded, O_WRONLY | O_CREAT | O_EXCL, 0644);
         if (fd >= 0 && close(fd) == 0) {
             decision = "load: attempt recorded";
             return true;
         }
+        // nothing loads: no mark stays that would switch the app off later
+        // (not when the RAM mark is there already: another load of this boot owns both marks)
+        if (fd >= 0) unlink(paths.loaded);
+        if ((fd >= 0 || errno != EEXIST) && unlink(paths.attempt) == 0) sync_directory(paths.directory);
         decision = "skip: RAM mark write failed";
     }
     return false;
@@ -111,6 +125,7 @@ inline bool allow_proven(const Paths& paths, const char*& decision) {
             decision = "load: proven earlier";
             return true;
         }
+        if (fd >= 0) unlink(paths.loaded);
         decision = "skip: RAM mark write failed";
     }
     return false;

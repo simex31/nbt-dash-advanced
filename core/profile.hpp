@@ -45,6 +45,9 @@ struct ValueDef {
     // tenths of the physical unit; false when the field is missing or outside min..max
     bool decode(const uint8_t* data, size_t size, int& tenths, unsigned& raw) const {
         if (first + bytes > size || !bytes || bytes > 4) return false;
+        // SAE J1979: the diesel PIDs 7A, 7C and 8B start with a byte of what the unit supports; bit 0 covers the field
+        // after it (bank 1 pressure, bank 1 inlet temperature, regeneration status). Without it the bytes say nothing
+        if (obd && first == 1 && (did == 0x7A || did == 0x7C || did == 0x8B) && !(data[0] & 1)) return false;
         unsigned long r = 0;
         for (unsigned i = 0; i < bytes; ++i) r = (r << 8) | data[first + i];
         double x = double(r);
@@ -89,7 +92,10 @@ struct Profile {
             if (n != 12 && n != 13) return false;
             if (n == 13) { d.trust = trustOf(trust); if (d.trust < 0) return false; }
             if (!unit || unit > 0xFF || !did || did > 0xFFFF || !bytes || bytes > 4 || first > 64 ||
-                period < 250 || d.min >= d.max) return false;
+                period < 250) return false;
+            // written so that NaN fails too; tenths of min..max must fit an int
+            if (!(d.min < d.max && d.min >= -2e8 && d.max <= 2e8 && d.mul >= -1e9 && d.mul <= 1e9 &&
+                  d.add >= -1e9 && d.add <= 1e9)) return false;
             if (strcmp(method, "direct") && strcmp(method, "dyn") && strcmp(method, "obd")) return false;
             if (!strcmp(method, "obd") && did > 0xFF) return false;
             if (strcmp(sign, "u") && strcmp(sign, "s")) return false;
@@ -105,8 +111,9 @@ struct Profile {
             if (fault_count >= unsigned(kMaxFaultUnits)) return false;
             FaultUnit f;
             unsigned unit, mask;
-            if (sscanf(line, " faults %x %x %23s", &unit, &mask, f.name) != 3 || !unit || unit > 0xFF || !mask ||
-                mask > 0xFF) return false;
+            char extra[4] = {0};
+            if (sscanf(line, " faults %x %x %23s %3s", &unit, &mask, f.name, extra) != 3 || !unit || unit > 0xFF ||
+                !mask || mask > 0xFF) return false;
             for (unsigned i = 0; i < fault_count; ++i) if (faults[i].unit == unit) return false;
             f.unit = unit; f.mask = mask;
             faults[fault_count++] = f;

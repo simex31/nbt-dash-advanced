@@ -41,9 +41,13 @@ inline bool read_record(const char* path, char* out, unsigned size) {
 inline void log(const char* log_path, const char* message) {
     char buffer[176];
     const uint64_t now = now_ms();
-    const int length = snprintf(buffer, sizeof buffer, "%u.%03u %s\n",
-                                unsigned(now / 1000), unsigned(now % 1000), message);
-    if (length <= 0 || unsigned(length) >= sizeof buffer) return;
+    int length = snprintf(buffer, sizeof buffer, "%u.%03u %s\n",
+                          unsigned(now / 1000), unsigned(now % 1000), message);
+    if (length <= 0) return;
+    if (unsigned(length) >= sizeof buffer) {   // too long: cut, and still one line
+        length = int(sizeof buffer) - 1;
+        buffer[length - 1] = '\n';
+    }
     const int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd >= 0) {
         if (lseek(fd, 0, SEEK_END) > log_limit) ftruncate(fd, 0);

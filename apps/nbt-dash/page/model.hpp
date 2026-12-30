@@ -339,7 +339,9 @@ public:
 
     Shown get(Key key) const {
         switch (key) {
-        case kCoolant: case kBattery: case kOutside: case kCabin: case kRange: return cds_[key];
+        case kCoolant: case kOutside: case kCabin: case kRange: return cds_[key];
+        // some cars send 255 (not known) for the battery's charge: then the engine unit's own figure
+        case kBattery: return cds_[key].ok ? cds_[key] : raw("battery_soc");
         // the engine's own sensor where its tables have one: iDrive's value follows the cluster's gauge, 10 to 30 C off
         // on diesels (myNBT 1.3.3). Exactly zero degrees is a sensor that says nothing
         case kEngineOil: { const Shown s = raw("oil_dde"); return s.ok && s.tenths ? s : cds_[key]; }
@@ -472,9 +474,10 @@ private:
     // which shown value a profile value feeds (get() above): an Engine value, kSoot for the DPF screen, -1 for none
     static int consumer(const char* key) {
         static const char* const tiles[] = {"gear_oil", "gear_oil_dde", "boost_abs", "boost_abs_obd", "ambient",
-                                            "ambient_obd", "rail", "intake", "oil_press", "torque", "oil_dde"};
+                                            "ambient_obd", "rail", "intake", "oil_press", "torque", "oil_dde",
+                                            "battery_soc"};
         static const Key uses[] = {kGearOil, kGearOil, kBoost, kBoost, kBoost, kBoost, kRail, kIntake, kOilPress, kTorque,
-                                   kEngineOil};
+                                   kEngineOil, kBattery};
         for (unsigned i = 0; i < sizeof uses / sizeof uses[0]; ++i) if (!strcmp(key, tiles[i])) return int(uses[i]);
         static const char* const dpf[] = {"soot", "dpf_dp", "dpf_dp_obd", "dpf_km", "egt", "dpf_in_obd", "regen_obd",
                                           "regen_mode"};
@@ -484,6 +487,7 @@ private:
 
     // a second source is not read while the first one answers: every read costs tunnel time
     bool spare(const char* key) const {
+        if (!strcmp(key, "battery_soc")) return cds_[kBattery].ok;
         static const char* const pairs[][2] = {{"gear_oil_dde", "gear_oil"}, {"boost_abs_obd", "boost_abs"},
                                                {"ambient_obd", "ambient"}, {"dpf_dp_obd", "dpf_dp"},
                                                {"dpf_in_obd", "egt"}, {"regen_obd", "regen_mode"}};

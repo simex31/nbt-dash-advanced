@@ -2,8 +2,12 @@
 // the iDrive framework classes a page calls, as the head unit's framework libraries export them
 #ifndef PLATFORM_IDRIVE_IDRIVE_FRAMEWORK_HPP
 #define PLATFORM_IDRIVE_IDRIVE_FRAMEWORK_HPP
+#include <stddef.h>
 
 namespace bmw {
+// the framework's allocator frees what its classes allocated (exported by libCoreFramework)
+void bmw_free(void* memory);
+
 class IDispatcher;
 class Bundle;
 class DataTableBase;   // platform/idrive/data_table.hpp
@@ -18,13 +22,20 @@ private:
     Char* characters_;
 };
 
+// The first word is a buffer the framework's constructor allocates with bmw_malloc. The libraries export no
+// destructor: BMW's own libAppFramework frees that buffer itself after using a temporary Parcel, so this class does the
+// same. Only a Parcel made here is destroyed here (the framework's own reach the handlers by reference); no copies, as
+// two would free the same buffer.
 class Parcel {
 public:
     Parcel();
     explicit Parcel(bool value);
+    ~Parcel() { if (storage_[0]) bmw_free(reinterpret_cast<void*>(static_cast<size_t>(storage_[0]))); }
     bool readBool(bool& value) const;
     bool readInt32(int& value) const;   // added by NBT Dash, 2026-12: the row of a pressed list entry
 private:
+    Parcel(const Parcel&);
+    Parcel& operator=(const Parcel&);
     unsigned storage_[5];
 };
 

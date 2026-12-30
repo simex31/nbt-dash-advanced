@@ -22,6 +22,7 @@
  * Exit code: 0 reset accepted (or -n: connected), 1 diagnostic server not reachable, 2 reset refused, 3 no answer.
  * Every step goes to stdout (the plugin: /fs/ram3/nbt-reboot.log).
  */
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -34,6 +35,7 @@ int main(int argc, char **argv)
     char err[96];
     int s, r, test = argc > 1 && strcmp(argv[1], "-n") == 0;
 
+    signal(SIGPIPE, SIG_IGN);      /* a connection the server closed gives an error, not an end without a word */
     s = hsfz_connect(HSFZ_HOST, HSFZ_PORT, 2000, err, sizeof(err));
     if (s < 0) {
         printf("diagnostic server %s:%d: %s\n", HSFZ_HOST, HSFZ_PORT, err);

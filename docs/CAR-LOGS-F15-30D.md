@@ -94,7 +94,7 @@ driving.keyPosition         {"keyPosition":{"running":1,"starting":0,"accessory"
 ```
 
 Slow values repeat on their own rhythm: inside temperature about every 5 s, outside temperature and fuel every 5 or
-10 s, battery about every 30 s.
+10 s, battery about every 30 s (it can be `{"battery":255}`, not known: seen on 2026-12-30, after 75 and 76 on earlier days).
 
 `driving.gear`: 1 is N, 2 is R, 3 is P, and 5 to 10 are the gears 1 to 6 (10 seen on 2026-12-30). That 11 and 12 are the
 gears 7 and 8 follows from those and was not seen.

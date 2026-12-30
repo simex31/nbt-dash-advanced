@@ -131,7 +131,8 @@ public:
           asker_(new Reader(identityProfile())), reader_(0),
           phase_ms_(0), send_ms_(0), want_ms_(-kWantEveryMs), kill_ms_(-kKillEveryMs), published_ms_(0), counters_ms_(0),
           newest_(0), logged_(0), failed_(0), scan_published_(0), scan_asked_(0), texts_missing_(false), sending_(false), sends_(0), answers_(0),
-          asleep_(false), slept_(false), part_tries_(kPartTries), asleep_ms_(0), verdict_(Policy::kPause) {}
+          asleep_(false), slept_(false), keep_faults_(false), part_tries_(kPartTries), asleep_ms_(0),
+          verdict_(Policy::kPause) {}
     ~ReaderApp() { delete reader_; delete asker_; }
 
     Phase phase() const { return phase_; }
@@ -208,7 +209,8 @@ public:
             // never hand over with an identity request still out: its late answer would end the value session
             if (!may_send && !asker_->waiting()) phase_ms_ = now_ms;   // paused: nobody was asked in this time
             const long long took = now_ms - phase_ms_;
-            if (done || (took >= kIdentifyMs && !asker_->waiting() && !sending_) || took >= kIdentifyMaxMs) {
+            // past kIdentifyMaxMs a send that has not returned no longer holds it up
+            if (done || (!asker_->waiting() && ((took >= kIdentifyMs && !sending_) || took >= kIdentifyMaxMs))) {
                 const int code = choose(engine, gearbox, now_ms);
                 if (code != kRunning) return code;
             }
@@ -241,6 +243,7 @@ private:
     unsigned sends_, answers_;
     bool asleep_;            // no unit answered so far, and the log says so
     bool slept_;             // no unit answered at some time in this run
+    bool keep_faults_;       // the fault record holds a list a unit gave: asking who they are again keeps it
     unsigned part_tries_;    // how often to ask again when only some units answer
     long long asleep_ms_;    // since when a unit is to be asked again, 0: none is
     Want want_;
@@ -337,6 +340,7 @@ private:
             note("a unit did not answer: asking again who they are");
         }
         asleep_ms_ = 0;
+        scan_asked_ = want_.scan = 0;   // an open fault screen asks again with its next want; otherwise no scan
         delete reader_;
         reader_ = 0;
         delete asker_;
@@ -377,7 +381,7 @@ private:
         phase_ms_ = counters_ms_ = now_ms;
         scan_published_ = reader_->scanDone();
         return replaceFile(paths_.values, formatValues(*reader_, profile_.value_count)) &&
-               replaceFile(paths_.faults, formatFaults(*reader_, profile_)) ? kRunning
+               (keep_faults_ || replaceFile(paths_.faults, formatFaults(*reader_, profile_))) ? kRunning
                                                                             : finish("cannot write the records", kExitLocal);
     }
 
@@ -437,6 +441,9 @@ private:
         }
         if (r.scanDone() != scan_published_ && replaceFile(paths_.faults, formatFaults(r, profile_, texts(r)))) {
             scan_published_ = r.scanDone();
+            keep_faults_ = false;
+            for (unsigned u = 0; u < profile_.fault_count; ++u)
+                if (r.faults(u).state == FaultResult::kRead) keep_faults_ = true;
             char part[96];   // one unit's; the log cuts the whole line at its own limit
             snprintf(part, sizeof part, "fault scan %u:", scan_published_);
             std::string line(part);

@@ -139,29 +139,44 @@ bool DsiClient::open(const char* iface, const char* role, int major, int minor) 
     }
     pthread_mutex_unlock(&g_symMutex);
 
+    // all memory before any library constructor runs: after one there is no way back.
+    // vt: copy generously (32 slots): the recipe only lists slots up to +0x1c, but if CDSIClient has more virtuals a
+    // short copy would let the library call through heap garbage.
     conn_ = calloc(1, 0x8c + 64);
     cli_  = static_cast<char*>(calloc(1, 0x14c + 64));
-    if (!conn_ || !cli_) return false;
+    void** vt = static_cast<void**>(calloc(32, sizeof(void*)));
+    if (!conn_ || !cli_ || !vt) {
+        free(conn_); free(cli_); free(vt);
+        conn_ = NULL; cli_ = NULL;
+        return false;
+    }
+
+    pthread_mutex_lock(&g_symMutex);
+    const bool room = g_nslots < kMaxClients;   // again, under the lock: another thread may have taken the last slot
+    if (room) {
+        g_slots[g_nslots].cli = cli_;
+        g_slots[g_nslots].self = this;
+        ++g_nslots;
+    }
+    pthread_mutex_unlock(&g_symMutex);
+    if (!room) {
+        printf("[DsiClient] open: too many clients (max %d)\n", (int)kMaxClients);
+        free(conn_); free(cli_); free(vt);
+        conn_ = NULL; cli_ = NULL;
+        return false;
+    }
 
     printf("[DsiClient] constructing connection + client %s.%s %d.%d\n", role, iface, major, minor);
     g_s.connCtor(conn_);
     g_s.cliCtor(cli_, iface, role, major, minor);
 
-    // Replace the abstract vtable: copy 8 slots starting at vptr (= _ZTV + 8).
-    // Copy generously (32 slots): the recipe only lists slots up to +0x1c, but if CDSIClient
-    // has more virtuals a short copy would let the library call through heap garbage.
-    void** vt = static_cast<void**>(calloc(32, sizeof(void*)));
+    // Replace the abstract vtable: copy the slots starting at vptr (= _ZTV + 8).
     memcpy(vt, static_cast<char*>(g_s.vtable) + 8, 32 * sizeof(void*));
     vt[3] = reinterpret_cast<void*>(&DsiClient::onAttachedTramp);   // +0x0c attached  (label inferred)
     vt[4] = reinterpret_cast<void*>(&DsiClient::onDetachedTramp);   // +0x10 detached  (label inferred)
     vt[7] = reinterpret_cast<void*>(&DsiClient::onDataTramp);       // +0x1c handleDataResponse
     *reinterpret_cast<void***>(cli_) = vt;
 
-    pthread_mutex_lock(&g_symMutex);
-    g_slots[g_nslots].cli = cli_;
-    g_slots[g_nslots].self = this;
-    ++g_nslots;
-    pthread_mutex_unlock(&g_symMutex);
     int ok = g_s.connAdd(conn_, cli_);
     printf("[DsiClient] CDSIConnection::add -> %d\n", ok);
 
@@ -258,6 +273,7 @@ bool DsiClient::sendStream(uint32_t requestType, uint32_t requestId, const std::
     int rc = g_s.streamSend(stream, -1);
     g_s.streamDtor(stream);
     if (rcOut) *rcOut = rc;
+    if (quiet_ && !rc) return true;   // a busy interface: only a send with a result is worth a line
     if (requestType == 0x100u && !updateId)
         printf("[DsiClient] TX request id=0x%x payload=%u bytes -> send rc=%d\n",
                requestId, (unsigned)payload.size(), rc);

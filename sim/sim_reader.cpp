@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     Drive idDrive(asker, car);
     idDrive.trace = true;
     Identity engine, gearbox;
-    while (idDrive.now_ms < 8000 && asker.ok()) {
+    while (idDrive.now_ms < 8000 + kPendingMs && asker.ok()) {   // two silent units take over 9 s
         idDrive.step();
         engine = identify(asker, 0, kEngine, catalog);
         gearbox = identify(asker, 1, kGearbox, catalog);

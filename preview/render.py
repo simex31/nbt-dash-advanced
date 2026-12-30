@@ -91,6 +91,8 @@ def load_faults(path):
     units, current = [], None
     for line in Path(path).read_text().splitlines():
         p = line.split()
+        if not p:
+            continue
         if p[0] == "U":
             current = {"unit": int(p[1], 16), "state": p[2], "nrc": int(p[3], 16), "truncated": p[4] == "1", "codes": []}
             units.append(current)

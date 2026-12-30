@@ -36,7 +36,10 @@ void Page::requestReader(uint64_t now, unsigned mask) {
     if (!permission_.mask || running || (readerStarts_ && recent(now, readerAsked_, reader_retry_ms))) return;
     ++readerStarts_;
     readerAsked_ = now;
-    reader_ = launch(files.reader);
+    pthread_mutex_unlock(&lock_);
+    const pid_t pid = launch(files.reader);
+    pthread_mutex_lock(&lock_);
+    reader_ = pid;
     if (reader_ < 1) note("diagnostic reader unavailable");
 }
 
@@ -59,12 +62,18 @@ bool Page::update(uint64_t now) {
     if (!firstShown_) {
         firstShown_ = now;
         note("panel ready");
-        if (screen_.program() && launch(screen_.program()) < 1) note("app program unavailable");
+        const char* program = screen_.program();
+        if (program) {
+            pthread_mutex_unlock(&lock_);
+            const bool launched = launch(program) >= 1;
+            pthread_mutex_lock(&lock_);
+            if (!launched) note("app program unavailable");
+            if (!started_ || !shown_) return true;
+        }
     }
     if (trial_ && firstShown_ && now - firstShown_ >= WRAPPER_DRAW_PROOF_MS) {
-        trial_ = false;
-        drawn_ = endDrawing(install_, true);
-        note(drawn_ ? "image updates stable" : "image stability proof not written");
+        endTrial(true);
+        if (!started_ || !shown_) return true;
     }
     const unsigned mask = demandMask(samples_, now, firstQuery_);
     const unsigned wanted = (readings_ & (WRAPPER_RPM | WRAPPER_KMH)) |
@@ -113,7 +122,7 @@ void Page::dispatch(unsigned slot) {
         fail("refresh timer failed");
         if (hasImage_) blank();
     }
-    if (!shown_ && (!retry || !pending_)) finishDrawing();
+    if (!shown_ && (!retry || !pending_)) endTrial(false);
     const bool query = shown_ && pending_ && started_ && !recent(now, created_, 3000);
     if (query && !firstQuery_) firstQuery_ = now;
     pthread_mutex_unlock(&lock_);

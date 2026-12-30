@@ -3,7 +3,8 @@
 """The head unit's reset from this computer, without SSH: through the car's gateway, on the ENET cable.
 
 From valinet/nbt-aacp's main branch (commit 94fa753, installer/nbt_aa_installer.py: _enet_source, _discover_gateway,
-_recv_exact and reset_from_laptop) as they are, but for the messages and the exception's name. It sends one request,
+_recv_exact and reset_from_laptop), then hardened: only the gateway's own identification answer counts, only the head
+unit's answers to us, and the gateway's error frames end the reset. It sends one request,
 UDS 11 01 (hardReset) to the head unit (0x63), the same as nbt_reset on the head unit and Tool32's STEUERGERAETE_RESET.
 """
 import socket
@@ -19,10 +20,9 @@ def _enet_source(nbt_host):
     """Local 169.254.x.x address facing the NBT (None if the route points elsewhere, e.g. a VPN), so direct ENET
     packets leave through the ENET adapter rather than Wi-Fi."""
     try:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        probe.connect((nbt_host, 9))
-        ip = probe.getsockname()[0]
-        probe.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect((nbt_host, 9))
+            ip = probe.getsockname()[0]
         if ip.startswith('169.254.'):
             return ip
     except OSError:
@@ -39,11 +39,23 @@ def _discover_gateway(source, timeout=4.0):
             sock.bind((source, 0))
         except OSError:
             pass
-    sock.settimeout(timeout)
+    deadline = time.monotonic() + timeout
     try:
         sock.sendto(struct.pack('>IH', 0, 0x0011), ('169.254.255.255', 6811))
-        _, addr = sock.recvfrom(512)
-        return addr[0]
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            sock.settimeout(remaining)
+            try:
+                data, addr = sock.recvfrom(512)
+            except socket.timeout:
+                return None
+            except OSError:
+                continue   # another device's oversized datagram or refusal (Windows reports both here)
+            # the answer is a 0011 frame with the car's identification; our own broadcast has no payload
+            if len(data) > 6 and struct.unpack_from('>IH', data) == (len(data) - 6, 0x0011):
+                return addr[0]
     except OSError:
         return None
     finally:
@@ -100,9 +112,11 @@ def reset_from_laptop(host, log, kind=1, timeout=5.0):
             if ctrl == 0x0002:                    # gateway ack of our request
                 continue
             if ctrl == 0x0012:                    # alive check -> reply with our tester address
-                sock.sendall(struct.pack('>IHB', 1, 0x0013, 0xF4))
+                sock.sendall(struct.pack('>IHH', 2, 0x0013, 0x00F4))   # two bytes, as hsfz.h
                 continue
-            if ctrl != 0x0001 or len(body) < 2:
+            if 0x0040 <= ctrl <= 0x00FF:          # the gateway's own error frames
+                raise ResetError('the gateway reported an error (%04X)' % ctrl)
+            if ctrl != 0x0001 or body[:2] != bytes([0x63, 0xF4]):   # only the head unit, to us
                 continue
             uds = body[2:]
             if uds[:2] == bytes([0x51, kind]):
@@ -121,5 +135,7 @@ def reset_from_laptop(host, log, kind=1, timeout=5.0):
                 raise ResetError('the head unit refused the reset (7F 11 %02X)' % uds[2])
             raise ResetError('unexpected answer from the gateway: %s' % uds.hex(' '))
         raise ResetError('no answer from the gateway')
+    except OSError as exc:
+        raise ResetError('the connection to the gateway failed: %s' % exc)
     finally:
         sock.close()

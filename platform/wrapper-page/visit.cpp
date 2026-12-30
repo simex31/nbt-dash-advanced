@@ -13,11 +13,12 @@ void Page::fail(const char* reason) {
 }
 
 void Page::leave() {
+    ++leaves_;
+    left_ms_ = page_runtime::now_ms();
     clearRequests();
     if (!failed_) reportSilence();
     for (unsigned i = 0; i < routeCount_; ++i) routes_[i].poll.blur();
     visitPending_ = started_ = false;
-    finishDrawing();
 }
 
 void Page::finishDrawing() {
@@ -26,11 +27,51 @@ void Page::finishDrawing() {
     trial_ = false;
 }
 
+// finishDrawing() and the proof for the dispatcher: called with lock_ held, which is let go while the flash is written
+void Page::endTrial(bool proven) {
+    if (!trial_ || imagePending_) return;
+    pthread_mutex_unlock(&lock_);
+    pthread_mutex_lock(&flash_lock_);
+    pthread_mutex_lock(&lock_);
+    // close() may have ended it meanwhile, and a proof needs the panel still shown
+    if (trial_ && (!proven || (started_ && shown_))) {
+        pthread_mutex_unlock(&lock_);
+        const bool kept = endDrawing(install_, proven);
+        pthread_mutex_lock(&lock_);
+        trial_ = false;
+        if (proven) {
+            drawn_ = kept;
+            note(drawn_ ? "image updates stable" : "image stability proof not written");
+        }
+    }
+    pthread_mutex_unlock(&flash_lock_);
+}
+
 void Page::startVisit(uint64_t now) {
     blankTries_ = 0;
     if (!shown_ && !hasImage_) return;
+    // A reader that was asked for nothing this long has left; its process id may be another program's by now.
+    const unsigned reader_gone_ms = 20000;
+    if (left_ms_ && now >= left_ms_ + reader_gone_ms) reader_ = 0;
     const Owner who = drawn_ ? ours : owner(install_);
-    if (who == unknown || (!drawn_ && who == ours && !beginDrawing())) {
+    bool marked = who != unknown;
+    if (!drawn_ && who == ours) {
+        // The mark is on the flash before anything is drawn. It is written without lock_.
+        const unsigned left = leaves_;
+        pthread_mutex_unlock(&lock_);
+        pthread_mutex_lock(&flash_lock_);
+        pthread_mutex_lock(&lock_);
+        if (left == leaves_) {
+            pthread_mutex_unlock(&lock_);
+            marked = beginDrawing();
+            pthread_mutex_lock(&lock_);
+            if (marked) trial_ = true;
+        }
+        pthread_mutex_unlock(&flash_lock_);
+        // the page was left meanwhile: nothing is drawn, and the end of this dispatch takes the mark away
+        if (left != leaves_) return;
+    }
+    if (!marked) {
         if (++guardTries_ < 3) {
             visitPending_ = true;
         } else {
@@ -39,7 +80,6 @@ void Page::startVisit(uint64_t now) {
         }
         return;
     }
-    trial_ = !drawn_ && who == ours;
     started_ = true;
     screen_.enter();
     entered_ = now;
@@ -66,7 +106,7 @@ bool Page::apply(const unsigned* target, bool clearing) {
         imagePending_ = false;
         images_[i] = ok ? target[i] : 0;
         if (!started_) {
-            finishDrawing();
+            endTrial(false);
             return true;
         }
         if (!ok) {

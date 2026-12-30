@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -17,8 +18,15 @@
 static std::string g_in, g_out;       // what the server will say, and what it was sent
 static size_t g_at;
 static int g_slept;
-static int fakeSelect(int, fd_set* in, fd_set*, fd_set*, timeval*) { return !in || g_at < g_in.size(); }
+static int g_interrupts;              // so many calls end with EINTR first
+static bool g_closes;                 // at the end of what it says the server closes
+static bool interrupted() { if (!g_interrupts) return false; --g_interrupts; errno = EINTR; return true; }
+static int fakeSelect(int, fd_set* in, fd_set*, fd_set*, timeval*) {
+    if (interrupted()) return -1;
+    return !in || g_closes || g_at < g_in.size();
+}
 static ssize_t fakeRead(int, void* to, size_t n) {
+    if (interrupted()) return -1;
     const size_t left = g_in.size() - g_at;
     if (n > left) n = left;
     if (n > 100) n = 100;                                 // TCP hands out pieces
@@ -26,7 +34,11 @@ static ssize_t fakeRead(int, void* to, size_t n) {
     g_at += n;
     return ssize_t(n);
 }
-static ssize_t fakeWrite(int, const void* from, size_t n) { g_out.append(static_cast<const char*>(from), n); return ssize_t(n); }
+static ssize_t fakeWrite(int, const void* from, size_t n) {
+    if (interrupted()) return -1;
+    g_out.append(static_cast<const char*>(from), n);
+    return ssize_t(n);
+}
 static unsigned fakeSleep(unsigned) { ++g_slept; return 0; }
 #define select fakeSelect
 #define read fakeRead
@@ -55,7 +67,7 @@ static int ask(const std::string& server) {
     static const unsigned char reset[2] = {0x11, 0x01};
     g_in = server; g_at = 0; g_out.clear(); g_slept = 0;
     memset(g_resp, 0xA5, sizeof g_resp);
-    return hsfz_request(3, reset, sizeof reset, g_resp, kCap, 10, NULL);
+    return hsfz_request(3, reset, sizeof reset, g_resp, kCap, 1000, NULL);
 }
 static bool guarded() {
     for (int i = kCap; i < kCap + kGuard; ++i) if (g_resp[i] != 0xA5) return false;
@@ -73,6 +85,21 @@ int main() {
     CHECK(ask(frame(0x40, "")) == HSFZ_ERR_SERVER);
     CHECK(ask("") == HSFZ_ERR_TIMEOUT);
     CHECK(ask(answer(accepted).substr(0, 7)) == HSFZ_ERR_TIMEOUT);
+    g_closes = true;
+    CHECK(ask("") == HSFZ_ERR_CLOSED);
+    CHECK(ask(answer(accepted).substr(0, 7)) == HSFZ_ERR_CLOSED);
+    g_closes = false;
+
+    // another ECU's frame, one for another tester, and a refusal of another service are passed over
+    CHECK(ask(frame(1, bytes("\x12\xF4\x7F\x11\x22", 5)) + frame(1, bytes("\x63\xF1\x7F\x11\x22", 5)) +
+              answer("\x7F\x22\x31") + answer(accepted)) == 2 && g_resp[0] == 0x51);
+    // interrupted calls are made again
+    g_interrupts = 5;
+    CHECK(ask(answer(accepted)) == 2 && g_out == request && !g_interrupts);
+    // "wait" without end is given up
+    std::string waits;
+    for (int i = 0; i <= HSFZ_PENDING_MAX; ++i) waits += answer("\x7F\x11\x78");
+    CHECK(ask(waits + answer(accepted)) == HSFZ_ERR_TIMEOUT);
 
     // a frame that just fits the buffer with its two address bytes, and those that do not, of every kind
     CHECK(ask(answer(std::string(kCap - 2, 'x'))) == kCap - 2 && guarded());

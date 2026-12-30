@@ -38,7 +38,7 @@ inline bool allowed(const uint8_t* uds, size_t size) {
         case 0x19: return size == 3 && uds[1] == 0x02;
         case 0x2C:
             if (size == 4 && uds[1] == 0x03) return be16(uds + 2) == 0xF303;
-            return size == 8 && uds[1] == 0x01 && be16(uds + 2) == 0xF303;
+            return size == 8 && uds[1] == 0x01 && be16(uds + 2) == 0xF303 && uds[6] != 0 && uds[7] != 0;   // position (from 1) and size
         default: return false;
     }
 }

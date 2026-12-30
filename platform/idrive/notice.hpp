@@ -22,8 +22,8 @@ public:
     typedef void (*Log)(const char*);
 
     Notice(bmw::PluginApp& page, Log log)
-        : page_(page), log_(log), clock_(wake, this),
-          started_(0), closes_(0), opened_(false), shown_(false), closing_(false) {
+        : page_(page), log_(log), spare_(*this), clock_(wake, this),
+          started_(0), closes_(0), queued_(0), opened_(false), shown_(false), closing_(false) {
         pthread_mutex_init(&lock_, 0);
         bmw::FocusHandler focus = {this, onFocus}, button = {this, onDismiss};
         page.addHandler(state, 1, focus);
@@ -44,34 +44,52 @@ public:
         clock_.close();
     }
 
-    void run() {
+    void run() { step(1); }
+
+private:
+    // a second task: one stamped before the clock was set back waits, and the other passes it
+    class Spare : public bmw::Runnable {
+    public:
+        explicit Spare(Notice& notice) : notice_(notice) {}
+        void run() { notice_.step(2); }
+    private:
+        Notice& notice_;
+    };
+
+    void step(unsigned slot) {
         pthread_mutex_lock(&lock_);
+        queued_ &= ~slot;
         const bool closing = closing_, shown = shown_;
         const uint64_t closes = closes_;
         pthread_mutex_unlock(&lock_);
         if (closing) return;
         const uint64_t now = now_ms();
-        if (!opened_ || shown) write(now);
+        // before write(), which changes the title when the first run is this late
         if (!opened_) {
-            opened_ = true;
             page_.updateModel(title_model, "Please wait");
             page_.updateModel(button_model, "OK");
+        }
+        if (!opened_ || shown) write(now, shown);
+        if (!opened_) {
+            opened_ = true;
             log_("notice: asked for");
             page_.triggerEvent(event);
         } else if (shown && closes && now >= closes) hide();
     }
 
-private:
     // the check lasts until the app that started last had its two minutes
     uint64_t end() const { return last_new_app(started_) + NOTICE_CHECK_MS; }
 
     static void wake(void* context, unsigned) {
         Notice& notice = *static_cast<Notice*>(context);
-        notice.page_.post(&notice, 0);
-        pthread_mutex_lock(&notice.lock_);
         const bool over = now_ms() >= notice.end();
+        pthread_mutex_lock(&notice.lock_);
+        // neither task is posted again while it is still queued
+        const unsigned slot = notice.closing_ || notice.queued_ == 3 ? 0 : (notice.queued_ & 1) ? 2 : 1;
+        notice.queued_ |= slot;
         const bool again = !notice.closing_ && (notice.shown_ || !over);
         pthread_mutex_unlock(&notice.lock_);
+        if (slot) notice.page_.post(slot == 1 ? static_cast<bmw::Runnable*>(&notice) : &notice.spare_, 0);
         if (again) notice.clock_.arm(1000, 0);
     }
 
@@ -103,7 +121,7 @@ private:
         if (shown) page_.triggerEvent(event, bmw::Parcel(false));
     }
 
-    void write(uint64_t now) {
+    void write(uint64_t now, bool shown) {
         const uint64_t end = this->end();
         char first[80];
         if (now < end) {
@@ -114,7 +132,8 @@ private:
             line(2, "lock the vehicle or turn off the engine.");
             return;
         }
-        if (!closes_) closes_ = now + NOTICE_DONE_MS;
+        // the time to read it starts once it can be read
+        if (!closes_ && shown) closes_ = now + NOTICE_DONE_MS;
         page_.updateModel(title_model, "Check finished");
         line(0, "Successfully checked.");
         line(1, "This message will not be shown again");
@@ -125,9 +144,11 @@ private:
 
     bmw::PluginApp& page_;
     Log log_;
+    Spare spare_;
     Wakeup clock_;
     pthread_mutex_t lock_;
     uint64_t started_, closes_;
+    unsigned queued_;
     bool opened_, shown_, closing_;
 };
 }

@@ -15,6 +15,7 @@ public:
     Page(bmw::IDispatcher&, const char*, const bmw::Bundle&, const bmw::Bundle&, Screen&);
     void schedule();
     void close();
+    void abandon();   // close() for a page that never started
 
 private:
     class Task : public bmw::Runnable {
@@ -51,11 +52,15 @@ private:
     void leave();
     void finishDrawing();
     void startVisit(uint64_t);
+    void endTrial(bool proven);
     bool apply(const unsigned*, bool clearing = false);
     bool blank();
     void expireGet(unsigned, uint64_t);
     void reportPause(uint64_t);
     void prove();
+    void proveFirst() { proveSlot(1); }
+    void proveSpare() { proveSlot(2); }
+    void proveSlot(unsigned);
     void tick() { dispatch(1); }
     void rescue() { dispatch(2); }
     void dispatch(unsigned);
@@ -63,11 +68,13 @@ private:
     bool update(uint64_t);
     void writePermission();
     void requestReader(uint64_t, unsigned);
-    Task proof_, tick_, rescue_;
+    Task proof_, proofSpare_, tick_, rescue_;
     page_runtime::Wakeup wakeup_, proofClock_;
     page_runtime::Notice notice_;
     const Install install_;
-    pthread_mutex_t lock_, cds_lock_;
+    // flash_lock_ is held over writes to flash, which may take seconds, and is taken before lock_; no callback of
+    // the HMI takes it
+    pthread_mutex_t lock_, cds_lock_, flash_lock_;
     Button buttons_[max_buttons];
     Subscription routes_[capacity];
     unsigned routeCount_;
@@ -80,8 +87,8 @@ private:
     const unsigned readings_;
     unsigned images_[max_images];
     unsigned seen_, timer_, queued_, live_, blankTries_, guardTries_;
-    unsigned faults_, readerStarts_, refused_, proofTries_, proofAsks_;
-    uint64_t created_, entered_, firstQuery_, firstShown_, readerAsked_, ticked_;
+    unsigned faults_, readerStarts_, refused_, proofTries_, proofAsks_, proofQueued_, leaves_;
+    uint64_t created_, entered_, firstQuery_, firstShown_, readerAsked_, ticked_, left_ms_;
     pid_t reader_;
 };
 }

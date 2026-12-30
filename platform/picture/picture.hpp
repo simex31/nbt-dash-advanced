@@ -2,6 +2,7 @@
 // atomically exchange complete image records
 #ifndef PLATFORM_PICTURE_FRAME_HPP
 #define PLATFORM_PICTURE_FRAME_HPP
+#include <errno.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <fcntl.h>
@@ -25,12 +26,24 @@ static inline bool recent(uint64_t now, uint64_t stamp, unsigned age_ms) {
     return stamp && stamp <= now && now - stamp < age_ms;
 }
 
+static inline bool write_all(int fd, const void* data, unsigned size) {
+    const char* next = static_cast<const char*>(data);
+    while (size) {
+        const ssize_t n = write(fd, next, size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        next += n;
+        size -= unsigned(n);
+    }
+    return true;
+}
+
 static inline bool publish(const char* path, const char* tmp, const void* first, unsigned a,
                            const void* second = 0, unsigned b = 0) {
     unlink(tmp);
     const int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY, 0600);
     if (fd < 0) return false;
-    bool ok = write(fd, first, a) == (ssize_t)a && (!b || write(fd, second, b) == (ssize_t)b);
+    bool ok = write_all(fd, first, a) && (!b || write_all(fd, second, b));
     if (close(fd) != 0) ok = false;
     if (ok && rename(tmp, path) == 0) return true;
     unlink(tmp);
