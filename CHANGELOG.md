@@ -3,6 +3,23 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.5.4 - 2026-12-30
+
+### NBT Dash
+
+- V8 with two engine units: the second unit's fault codes count on the dashboard and the fault screen, and "no fault
+  codes" needs both units' whole replies. Before, only the text list showed the second unit
+
+### Installer
+
+- Install no longer backs up the Plugins folder by itself; press Backup when you want one
+- The tabs are locked while an action runs, so it cannot end up on the other app
+- After an interrupted install, Uninstall knows the app's files and removes them, in two steps while iDrive has the app
+  loaded
+- A wrong password is named as such; the terminal asks for it again
+- The end of a command's output is always waited for: a backup can no longer skip a file unnoticed
+- The head unit's SSH key is remembered, and a changed one is asked about before the password is sent
+
 ## 0.5.3 - 2026-12-29
 
 ### Installer

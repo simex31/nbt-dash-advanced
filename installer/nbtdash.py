@@ -32,7 +32,7 @@ readable only by you); later runs and the window app use it. "forget-password" d
 What it does and why (lessons from the other NBT projects, docs/FINDINGS.md):
   - writes only inside its own folder, /var/opt/hmi/data/rw/Plugins/NbtDash; every command that writes or removes
     is checked against that folder first (myNBT's installer once ran rm -rf on "<slot>/." and "<slot>/.." in a car)
-  - backs up the whole Plugins folder to this PC first, reading each file twice
+  - "backup" copies the whole Plugins folder to this PC, reading each file twice; only when you ask for it
   - uploads each file next to its place, reads it back, compares SHA-256, and only then moves it in
   - arms the app last: until "armed" exists the page starts nothing, so a broken upload never runs
   - refuses, before sending, any command that would change something outside the app's own places, holds "." or "..",
@@ -210,26 +210,60 @@ def ssh_args(ip, port, user, command, batch):
         ["-p", str(port)] + (["-o", "BatchMode=yes"] if batch else []) + [f"{user}@{ip}", command]
 
 
+OUTPUT_ENDS_S = 5   # how long a command's output may still come after its exit status
+
+
 def drain(channel, timeout):
     """exit code and stdout of a finished paramiko channel. stderr is read too, and dropped: stdout and stderr share
-    the channel's window, so a command that writes a lot of errors would otherwise stall"""
+    the channel's window, so a command that writes a lot of errors would otherwise stall. SSH lets output come after
+    the exit status, so only the end of the output counts as the end: never a part taken for the whole"""
     import time
     out = []
     deadline = time.monotonic() + timeout
+    exited = False
     while True:
         if channel.recv_ready():
             out.append(channel.recv(65536))
         elif channel.recv_stderr_ready():
             channel.recv_stderr(65536)
-        elif channel.exit_status_ready():
+        elif channel.exit_status_ready() and (channel.eof_received or channel.closed):
             break
+        elif channel.exit_status_ready() and not exited:
+            exited = True
+            deadline = min(deadline, time.monotonic() + OUTPUT_ENDS_S)
         elif time.monotonic() > deadline:
+            if exited:
+                raise Lost("The connection to the head unit ended in the middle of an answer")
             raise Lost(f"No answer from the head unit within {timeout} s")
         else:
             time.sleep(0.01)
     while channel.recv_ready():   # what came with the exit status
         out.append(channel.recv(65536))
     return channel.recv_exit_status(), b"".join(out)
+
+
+def known_hosts_file():
+    """the head units' SSH keys as first seen, next to the remembered password"""
+    return password_file().with_name("known_hosts")
+
+
+class HostKeys:
+    """paramiko's answer to a head unit it has not seen: keep its key. A changed key never comes here, paramiko refuses
+    it before the password is sent"""
+
+    @staticmethod
+    def missing_host_key(client, hostname, key):
+        client.get_host_keys().add(hostname, key.get_name(), key)
+        save_host_keys(client)
+
+
+def save_host_keys(client):
+    path = known_hosts_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        client.save_host_keys(str(path))
+    except OSError as e:
+        print(f"  [!] the head unit's SSH key could not be kept in {path}: {e}")
 
 
 class SshTransport:
@@ -265,30 +299,45 @@ class SshTransport:
         import paramiko
         ip, port, user = self.target
         password = self.password or os.environ.get("NBTDASH_PASSWORD") or saved_password()
-        last = None
+        last, refused, asked = None, False, False
         for p in ([port] if port else [22, 31]):
             client = paramiko.SSHClient()
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.set_missing_host_key_policy(HostKeys())
             try:
-                client.connect(ip, port=p, username=user, password=password, timeout=10, look_for_keys=True,
-                               allow_agent=True)
-                self.client = client
-                self.used_password = password
-                return
-            except paramiko.AuthenticationException:
-                if password is None and self.batch:
-                    raise Stop(f"{user}@{ip} needs a password: type it in the Password field")
-                if password is None:
-                    password = getpass.getpass(f"Password for {user}@{ip}: ")
-                    try:
-                        client.connect(ip, port=p, username=user, password=password, timeout=10)
-                        self.client = client
-                        self.used_password = password
-                        return
-                    except paramiko.SSHException as e:
-                        last = e
-            except Exception as e:  # noqa: BLE001 - any failure here means "try the next port"
-                last = e
+                client.get_host_keys().load(str(known_hosts_file()))
+            except OSError:
+                pass   # the first head unit
+            except Exception as e:  # noqa: BLE001 - a damaged file must not pass for "never seen"
+                raise Stop(f"{known_hosts_file()} is damaged ({e}). Delete it and try again.")
+            while True:
+                try:
+                    client.connect(ip, port=p, username=user, password=password, timeout=10, look_for_keys=True,
+                                   allow_agent=True)
+                    self.client = client
+                    self.used_password = password
+                    return
+                except paramiko.BadHostKeyException:
+                    # before the password was sent. Another car at the same address, or new software, is the usual reason
+                    if not confirm(f"The head unit at {ip} has another SSH key than last time. That is normal for "
+                                   "another car or after new head unit software; otherwise something else may be "
+                                   "answering at this address, and it would get your password. Trust the new key?", False):
+                        raise Stop(f"The SSH key of {ip} has changed. Nothing was sent to it.")
+                    client.get_host_keys().pop(ip if p == 22 else f"[{ip}]:{p}")
+                except paramiko.AuthenticationException:
+                    if password is None and self.batch:
+                        raise Stop(f"{user}@{ip} needs a password: type it in the Password field")
+                    refused = refused or password is not None
+                    if self.batch or asked:
+                        break
+                    if password is not None:
+                        print(f"  {user}@{ip} did not accept the password.")
+                    password, asked = getpass.getpass(f"Password for {user}@{ip}: "), True
+                except Exception as e:  # noqa: BLE001 - any failure here means "try the next port"
+                    last = e
+                    break
+        if refused:   # it answered, so the other port's failure says nothing
+            raise Stop(f"Wrong password: {user}@{ip} did not accept it" +
+                       (". Type it again in the Password field" if self.batch else ""))
         raise Stop(f"Cannot connect to {ip} over SSH (ports {port or '22, 31'}): {last}")
 
     def run(self, command, stdin=b"", timeout=60):
@@ -425,7 +474,10 @@ class Car:
         p = q(path)
         _, out = self.run(f"if [ -L {p} ]; then echo L; elif [ -d {p} ]; then echo D; elif [ -f {p} ]; then echo F; "
                           f"else echo '?'; fi", check=False)
-        return out.decode("latin1").strip() or "?"
+        kind = out.decode("latin1").strip()
+        if not kind:   # it always answers
+            raise Lost(f"No answer from the head unit about {path}")
+        return kind
 
     def read(self, path):
         """a file read twice; both reads must match"""
@@ -579,6 +631,8 @@ def walk(car, remote, local):
         elif kind == "F":
             (local / name).write_bytes(car.read(path))
             count += 1
+        else:
+            print(f"  [!] not saved, neither a file nor a folder: {path}")
     return count
 
 
@@ -667,26 +721,25 @@ def probe(car, payload_dir, saved_to, assume):
     return code
 
 
-def install(car, payload, backups, assume, need_qnx=True):
+def install(car, payload, assume, need_qnx=True):
     problems = check(car, payload, need_qnx)
     if problems:
         raise Stop("Not installing:\n  - " + "\n  - ".join(problems))
-    saved = backup(car, backups)
     if not confirm(f"Copy {car.l.title} ({len(payload)} files) to {car.l.home} and switch it on.", assume):
         raise Stop("Cancelled. Nothing was changed on the head unit.")
     print("\n--- Install")
     if not car.test("-d", car.l.home):
         car.run(f"mkdir -p {q(car.l.home)}")
     car.remove("armed")          # switched off first: nothing runs while files change
-    car.remove(MANIFEST)
-    sums = {}
+    sums = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in payload.items()}
     try:
+        # first what will be here: an uninstall after an interrupted copy then knows the app's files
+        car.write(MANIFEST, json.dumps({"files": sums, "complete": False}, indent=1).encode())
         for name, (data, mode) in sorted(payload.items()):
             car.write(name, data, mode)
-            sums[name] = hashlib.sha256(data).hexdigest()
             print(f"  [ok] {name}  ({len(data)} bytes, read back identical)")
     except Stop as e:
-        raise Stop(f"{e}\nThe app stays switched off (not armed), so it will not start. The backup is in {saved}.")
+        raise Stop(f"{e}\nThe app stays switched off (not armed), so it will not start.")
     for name in GUARD_FILES + car.l.app.proofs:
         car.remove(name)
         car.remove(name + ".tmp")
@@ -701,8 +754,7 @@ Now:
   2. Leave the head unit on for at least 3 minutes after the first start (an iDrive popup asks for it): a first start
      that does not run 2 minutes switches the app off, and "enable" switches it on again.
   3. Open {car.l.app.menu}.
-  4. Check the reverse camera and PDC before you drive off.
-  Backup of the Plugins folder: {saved}""")
+  4. Check the reverse camera and PDC before you drive off.""")
     for line in car.l.app.extra:
         print("  " + line)
 
@@ -711,8 +763,9 @@ def verify(car):
     """the installed files against the manifest; returns a list of problems"""
     if not car.test("-f", posixpath.join(car.l.home, MANIFEST)):
         return ["no manifest: not installed by this installer, or installation unfinished"]
-    files = json.loads(car.read(posixpath.join(car.l.home, MANIFEST)))["files"]
-    problems = []
+    manifest = json.loads(car.read(posixpath.join(car.l.home, MANIFEST)))
+    files = manifest["files"]
+    problems = [] if manifest.get("complete", True) else ["the installation was not finished: install again"]
     for name, digest in files.items():
         path = posixpath.join(car.l.home, name)
         if not car.test("-f", path):
@@ -790,7 +843,7 @@ def uninstall(car, assume):
         print("  The app is switched off, but the head unit has not been restarted since. Restart it, then run "
               "'uninstall' again.")
         return "pending"
-    if loaded and ("armed" in present or MANIFEST in present):
+    if loaded:   # also after an interrupted install: iDrive keeps the library open
         if not confirm(f"Switch {car.l.title} off. Its files are removed after an iDrive restart.", assume):
             raise Stop("Cancelled. Nothing was changed.")
         car.run(f"touch {q(car.l.pending)}")
@@ -988,7 +1041,7 @@ def perform(action, car, payload_dir=None, backups=None, assume=False, need_qnx=
     if action == "backup":
         return backup(car, backups)
     if action == "install":
-        return install(car, load_payload(payload_dir), backups, assume, need_qnx)
+        return install(car, load_payload(payload_dir), assume, need_qnx)
     if action == "status":
         return status(car)
     if action in ("disable", "enable"):

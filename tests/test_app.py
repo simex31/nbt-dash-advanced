@@ -72,6 +72,22 @@ class AppTests(Rig):
         self.assertIn("Cannot connect", self.results[-1][2])
         self.assertFalse(c.busy)
 
+    def test_a_tab_picked_meanwhile_does_not_change_the_running_action(self):
+        c = self.controller()
+        seen, orig = [], nbtdash.perform
+        def make(settings, password):
+            c.pick("nbt-hud")                                # the other tab, during the connect
+            c.settings["payload"] = "/elsewhere"
+            seen.append(settings["app"])
+            return nbtdash.Car(fake_unit.Transport(), self.layout)
+        c.make_car = make
+        nbtdash.perform = lambda a, car, p, b, assume: seen.append(p)
+        try:
+            c.start("status", wait=True)
+        finally:
+            nbtdash.perform = orig
+        self.assertEqual(seen, ["nbt-dash", str(self.payload_dir)])
+
     def test_one_action_at_a_time(self):
         c = self.controller()
         c.busy = True

@@ -59,7 +59,7 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 | Another reader keeps the shared lock for 10 to 20 s after its page closed | CAR | the page waits 2 s, then retries, and shows "Reading the car…" until the first reading, tested |
 | iDrive restarts while a service runs | CODE | nothing is sent while a known "iDrive is down" marker exists, tested |
 | `shutdown` can leave the unit stuck until the battery is disconnected | CLAIM | never used; restart with the installer or the volume button |
-| Graphics work outside iDrive crashed the GPU, and once wiped the plugin folder | CAR | the apps draw only with iDrive's own image models; the installer backs up the Plugins folder |
+| Graphics work outside iDrive crashed the GPU, and once wiped the plugin folder | CAR | the apps draw only with iDrive's own image models; the installer can back up the Plugins folder (**Backup**) |
 | The wall clock jumps back an hour about 3 minutes after boot | CAR | only the monotonic clock is used for timing |
 | Plugins share iDrive's CPU budget | CAR | one request at a time, 250 ms apart, no busy waiting |
 | An installer once ran `rm -rf <slot>/..` | CAR | every command is checked before it is sent, tested |

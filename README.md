@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.5.3](../../releases/tag/v0.5.3). Version 0.2.0 has run in one car, a
+> **Status: pre-release.** The current release is [0.5.4](../../releases/tag/v0.5.4). Version 0.2.0 has run in one car, a
 > 2014 X5 30d (F15); what later versions add was checked in the emulator. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
@@ -95,9 +95,11 @@ python3 nbtdash.py check                    # or in the terminal; add --app nbt-
 **Remove or switch off:** **Uninstall** works in two steps around an iDrive restart. Without a laptop, a USB stick with
 a file named `disable_nbtdash.txt` or `disable_nbthud.txt` keeps the app from loading.
 
-**What it touches:** only the app's own folder under `/var/opt/hmi/data/rw/Plugins`. The installer backs up the Plugins
-folder first, verifies every upload and asks before every change. Backups and logs go to `NBT Dash` in your home
-folder. The password is only kept if you tick "Remember on this computer" (`~/.nbtdash/password`).
+**What it touches:** only the app's own folder under `/var/opt/hmi/data/rw/Plugins`. The installer
+verifies every upload and asks before every change. **Backup** saves a copy of the whole Plugins folder when you press
+it; an install makes none by itself. Backups and logs go to `NBT Dash` in your home folder. The password is only kept if
+you tick "Remember on this computer" (`~/.nbtdash/password`). The head unit's SSH key is kept next to it, in
+`known_hosts`, and the installer asks before it signs in to a head unit whose key has changed.
 
 ## Use
 

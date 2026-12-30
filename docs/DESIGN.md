@@ -100,7 +100,7 @@ both.
 
 `installer/nbtdash.py` (terminal) and `installer/nbtdash_app.py` (window) share one core. It
 
-- writes only inside the app's own folder, and backs up the whole Plugins folder first
+- writes only inside the app's own folder; a backup of the whole Plugins folder is a button (and `backup`) of its own
 - reads every upload back and compares its SHA-256 before moving it in, and arms the app last
 - refuses commands with `..`, wildcards, variables or command substitution, and never runs kill, slay or shutdown
 - refuses to install next to another plugin with the same name or connector id (NBT Dash 237, NBT HUD 238)

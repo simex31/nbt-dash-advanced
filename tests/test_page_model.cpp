@@ -287,6 +287,24 @@ static void testHonestFaults() {
     CHECK(m.faults("F1 3 9000 2\nU 12 read 00 2 0\nU 18 read 00 0 0\n"));
     m.press(Model::kEngine);
     CHECK(id(m, Plan::status) == unsigned(Plan::faultsum) + 67);             // fault list incomplete
+    // a V8's second engine unit counts with the first: its codes, and its silence
+    Model twin;
+    cdsValues(twin);
+    CHECK(twin.car("I1 12 known 000000 N63TU_R0 engine-v8-twin.cfg\nI1 18 known 000000 GSB231 gearbox-zf8hp.cfg\n", "profiles"));
+    twin.press(Model::kFaults);
+    CHECK(twin.faults("F1 1 9000 3\nU 12 read 00 0 0\nU 13 read 00 0 1\nD 4A1B2C 08\nU 18 read 00 0 0\n"));
+    CHECK(twin.totalCodes() == 1 && twin.unitFaults(0).codes[0].code == 0x4A1B2C);
+    CHECK(id(twin, Plan::dial) == unsigned(Plan::sign_one) && id(twin, Plan::fault_headers) == unsigned(Plan::header) + 11);
+    CHECK(twin.faults("F1 1 9001 3\nU 12 read 00 0 1\nD 4A1B2C 08\nU 13 read 00 0 1\nD 0D1E2F 09\nU 18 read 00 0 0\n"));
+    CHECK(twin.totalCodes() == 2 && twin.unitFaults(0).codes[0].code == 0x0D1E2F);   // sorted together: the active one first
+    CHECK(twin.faults("F1 1 9002 3\nU 12 read 00 0 0\nU 13 silent 00 0 0\nU 18 read 00 0 0\n"));
+    CHECK(!twin.allRead() && id(twin, Plan::dial) == unsigned(Plan::sign_partial));
+    CHECK(twin.faults("F1 1 9003 3\nU 12 silent 00 0 0\nU 13 read 00 0 1\nD 4A1B2C 08\nU 18 read 00 0 0\n"));
+    CHECK(twin.totalCodes() == 1 && !twin.allRead());
+    CHECK(twin.faults("F1 1 9004 3\nU 12 silent 00 0 0\nU 13 silent 00 0 0\nU 18 read 00 0 0\n"));
+    CHECK(twin.unitFaults(0).state == UnitFaults::kSilent && !twin.allRead());
+    CHECK(twin.faults("F1 1 9005 3\nU 12 read 00 0 0\nU 13 read 00 0 0\nU 18 read 00 0 0\n"));
+    CHECK(twin.allRead() && id(twin, Plan::dial) == unsigned(Plan::sign_clean));
     // a car without a gearbox unit (manual): the gearbox's silence does not keep "no fault codes" away
     Model manual;
     cdsValues(manual);

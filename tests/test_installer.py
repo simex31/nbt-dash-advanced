@@ -51,7 +51,7 @@ class Rig(unittest.TestCase):
 
     def install(self, car=None):
         payload = nbtdash.load_payload(self.payload_dir)
-        nbtdash.install(car or self.car, payload, self.backups, assume=True, need_qnx=False)
+        nbtdash.install(car or self.car, payload, assume=True, need_qnx=False)
 
 
 class InstallerTests(Rig):
@@ -151,11 +151,62 @@ class InstallerTests(Rig):
         self.assertEqual(manifest["index.cfg"], hashlib.sha256((self.payload_dir / "index.cfg").read_bytes()).hexdigest())
         self.assertFalse([p for p in self.home().iterdir() if p.name.endswith(".new")])
         self.assertEqual({p: p.read_bytes() for p in Path(self.layout.plugins, "CarF10").iterdir()}, before)
-        backup = sorted(self.backups.iterdir())[-1]
+        self.assertFalse(self.backups.exists())             # a backup is a button of its own
+        self.assertEqual(nbtdash.status(self.car), "active")
+
+    def test_backup_saves_every_plugin(self):
+        backup = nbtdash.perform("backup", self.car, backups=self.backups)
         self.assertEqual((backup / "Plugins" / "CarF10" / "libCarF10.so").read_bytes(), b"another app\n")
         self.assertIn("Plugins/CarF10/libCarF10.so", json.loads((backup / "SHA256SUMS.json").read_text()))
         self.assertEqual((backup / "Plugins" / "CarF10" / "my layout.json").read_bytes(), b"a name with a space\n")
-        self.assertEqual(nbtdash.status(self.car), "active")
+
+    def test_a_missing_answer_stops_a_backup(self):
+        class Silent(fake_unit.Transport):
+            def run(self, command, stdin=b"", timeout=60):
+                code, out = super().run(command, stdin, timeout)
+                return code, b"" if command.startswith("if [ -L") else out
+        with self.assertRaises(nbtdash.Lost):
+            nbtdash.backup(nbtdash.Car(Silent(), self.layout), self.backups)
+
+    def test_an_interrupted_install_can_be_uninstalled(self):
+        class Unplugged(fake_unit.Transport):
+            def run(self, command, stdin=b"", timeout=60):
+                if "nbt_dash_reader" in command:
+                    raise nbtdash.Lost("No answer")
+                return super().run(command, stdin, timeout)
+        for loaded in (False, True):
+            self.install()
+            (self.payload_dir / "libNbtDash.so").write_bytes(os.urandom(4000))
+            with self.assertRaises(nbtdash.Stop):
+                self.install(nbtdash.Car(Unplugged(), self.layout))
+            self.assertEqual(nbtdash.status(self.car), "incomplete")
+            with self.assertRaises(nbtdash.Stop):
+                nbtdash.set_enabled(self.car, True, assume=True)
+            if loaded:                                       # iDrive still has the old library open
+                Path(self.layout.loaded).write_text("1\n")
+                self.assertEqual(nbtdash.uninstall(self.car, assume=True), "pending")
+                self.assertTrue(self.home("libNbtDash.so").exists())
+                Path(self.layout.loaded).unlink()
+            self.assertEqual(nbtdash.uninstall(self.car, assume=True), "removed")
+            self.assertFalse(self.home().exists())
+
+    def test_output_after_the_exit_status_is_not_lost(self):
+        class Late:
+            """the exit status is there at once, the output a few looks later, the end after that"""
+            looks, closed, end = 0, False, True
+            def recv_ready(self):
+                self.looks += 1
+                return self.looks == 4
+            eof_received = property(lambda self: self.end and self.looks > 4)
+            def recv(self, n): return b"F\n"
+            def recv_stderr_ready(self): return False
+            def exit_status_ready(self): return True
+            def recv_exit_status(self): return 0
+        self.assertEqual(nbtdash.drain(Late(), 5), (0, b"F\n"))
+        cut = Late()
+        cut.end = False
+        with self.assertRaises(nbtdash.Lost):
+            nbtdash.drain(cut, 0.2)
 
     def test_a_bad_upload_replaces_nothing_and_leaves_the_app_off(self):
         self.install()
@@ -257,7 +308,7 @@ class InstallerTests(Rig):
         builtins.input = lambda prompt="": "no"
         try:
             with self.assertRaises(nbtdash.Stop):
-                nbtdash.install(self.car, payload, self.backups, assume=False, need_qnx=False)
+                nbtdash.install(self.car, payload, assume=False, need_qnx=False)
         finally:
             builtins.input = real
         self.assertFalse(self.home().exists())
@@ -371,12 +422,94 @@ class InstallerTests(Rig):
         problems = nbtdash.check(self.car, payload, need_qnx=False)
         self.assertTrue(any("237" in p and "CarF10" in p for p in problems), problems)
         with self.assertRaises(nbtdash.Stop):
-            nbtdash.install(self.car, payload, self.backups, assume=True, need_qnx=False)
+            nbtdash.install(self.car, payload, assume=True, need_qnx=False)
         self.assertFalse(self.home().exists())
         payload["NbtDash.manifest"] = (b"<plugin><name>NbtDash</name><id>239</id></plugin>\n", "0644")
         self.assertEqual(nbtdash.check(self.car, payload, need_qnx=False), [])
         payload["NbtDash.manifest"] = (b"<plugin><name>CarF10</name><id>239</id></plugin>\n", "0644")
         self.assertTrue(any("same name" in p for p in nbtdash.check(self.car, payload, need_qnx=False)))
+
+
+try:
+    import paramiko
+except ImportError:
+    paramiko = None
+
+
+@unittest.skipUnless(paramiko, "paramiko is not installed")
+class SignInTests(unittest.TestCase):
+    """the sign-in against a small SSH server on this PC"""
+
+    def setUp(self):
+        import socket
+        self.tmp = fake_unit.Folder()
+        os.environ["NBTDASH_PASSWORD_FILE"] = str(Path(self.tmp.name, "home", "password"))
+        self.key, self.tried = paramiko.RSAKey.generate(2048), []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        import threading
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def tearDown(self):
+        self.listener.close()
+        nbtdash.ASK = None
+        del os.environ["NBTDASH_PASSWORD_FILE"]
+        self.tmp.cleanup()
+
+    def serve(self):
+        test = self
+
+        class Server(paramiko.ServerInterface):
+            def get_allowed_auths(self, username): return "password"
+            def check_auth_password(self, username, password):
+                test.tried.append(password)
+                return paramiko.AUTH_SUCCESSFUL if password == "right" else paramiko.AUTH_FAILED
+        self.open = []
+        while True:
+            try:
+                sock, _ = self.listener.accept()
+            except OSError:
+                return
+            t = paramiko.Transport(sock)
+            t.add_server_key(self.key)
+            self.open.append(t)
+            try:
+                t.start_server(server=Server())
+            except (paramiko.SSHException, EOFError):
+                pass
+
+    def connect(self, password, batch=True):
+        nbtdash.SshTransport("127.0.0.1", self.port, "root", password=password, batch=batch).close()
+
+    def test_a_wrong_password_is_named(self):
+        with self.assertRaises(nbtdash.Stop) as e:
+            self.connect("wrong")
+        self.assertIn("Wrong password", str(e.exception))
+
+    def test_the_terminal_asks_again(self):
+        import getpass
+        real, getpass.getpass = getpass.getpass, lambda prompt="": "right"
+        try:
+            self.connect("wrong", batch=False)
+        finally:
+            getpass.getpass = real
+        self.assertEqual(self.tried, ["wrong", "right"])
+
+    def test_a_changed_key_gets_no_password_unless_trusted(self):
+        self.connect("right")
+        self.assertTrue(nbtdash.known_hosts_file().is_file())
+        self.connect("right")                                # the same key: no question
+        self.key, asked = paramiko.RSAKey.generate(2048), []
+        self.tried.clear()
+        nbtdash.ASK = lambda question: asked.append(question)
+        with self.assertRaises(nbtdash.Stop):
+            self.connect("right")
+        self.assertEqual((len(asked), self.tried), (1, []))
+        nbtdash.ASK = lambda question: True
+        self.connect("right")
+        nbtdash.ASK = None
+        self.connect("right")                                # trusted from now on
+        self.assertEqual(self.tried, ["right", "right"])
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ Without the .exe, start it with start-windows.cmd, start-macos.command, or: pyth
 Needs Python 3.8+ with Tk (included in the python.org installers for Windows and macOS). For signing in with a
 password it uses paramiko (the app offers to install it); with an SSH key set up, the system's ssh is enough.
 
-Every change asks first in a dialog, as the terminal asks for YES. Backup, read-back check, arming last and the
+Every change asks first in a dialog, as the terminal asks for YES. Read-back check, arming last and the
 two-step uninstall are the terminal installer's own code.
 """
 import contextlib
@@ -88,22 +88,24 @@ class Controller:
         """what the window shows as the build to install: never the .exe's temporary folder"""
         return f"Built in: {self.app().title} {nbtdash.version()}" if self.built_in() else self.settings["payload"]
 
-    def _ssh_car(self, s, password):
+    @staticmethod
+    def _ssh_car(s, password):
         port = int(s["port"]) if str(s["port"]).strip() else None
         return nbtdash.Car(nbtdash.SshTransport(s["ip"], port, s["user"], password=password or None, batch=True),
-                           nbtdash.Layout(app=self.app()))
+                           nbtdash.Layout(app=nbtdash.APPS.get(s.get("app"), nbtdash.NBT_DASH)))
 
     def start(self, action, password="", wait=False, remember=False):
         if self.busy:
             return False
         self.busy = True
-        t = threading.Thread(target=self._run, args=(action, password, remember), daemon=True)
+        t = threading.Thread(target=self._run, args=(action, dict(self.settings), password, remember), daemon=True)
         t.start()
         if wait:
             t.join()
         return True
 
-    def _run(self, action, password, remember=False):
+    def _run(self, action, settings, password, remember=False):
+        """settings: a copy made at the start, so nothing picked in the window meanwhile changes a running action"""
         result, error = None, None
         writer = Writer(self.emit)
         car = None
@@ -111,20 +113,21 @@ class Controller:
         try:
             with contextlib.redirect_stdout(writer):
                 if action == "install":
-                    nbtdash.load_payload(self.settings["payload"])   # no build: stop before connecting
+                    nbtdash.load_payload(settings["payload"])   # no build: stop before connecting
                 # a reboot without a password goes through the car's gateway, as valinet's installer does it: no SSH
                 if action != "reboot" or nbtdash.can_sign_in(password):
-                    print(f"{self.app().title}: connecting to {self.settings['user']}@{self.settings['ip']} ...")
-                    car = self.make_car(self.settings, password)
+                    title = nbtdash.APPS.get(settings["app"], nbtdash.NBT_DASH).title
+                    print(f"{title}: connecting to {settings['user']}@{settings['ip']} ...")
+                    car = self.make_car(settings, password)
                     # signed in: remember the password on this computer, or forget it when the box is unticked
                     if remember and password:
                         nbtdash.remember_password(password)
                     elif not remember:
                         nbtdash.forget_password()
                 if action == "reboot":
-                    result = nbtdash.reboot(car, self.settings["ip"], assume=False)
+                    result = nbtdash.reboot(car, settings["ip"], assume=False)
                 else:
-                    result = nbtdash.perform(action, car, self.settings["payload"], self.settings["backups"], assume=False)
+                    result = nbtdash.perform(action, car, settings["payload"], settings["backups"], assume=False)
         except nbtdash.Stop as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001 - shown to the user instead of a silent crash
@@ -319,9 +322,12 @@ def main():
         state.set("Not checked yet")
         for b, only in app_buttons:
             b.configure(state="normal" if only in (None, ctl.app().key) else "disabled")
+    tab_buttons = []
     for a in nbtdash.APPS.values():
-        ttk.Radiobutton(tabs, text=a.title, value=a.key, variable=chosen, command=picked,
-                        style="Tab.TRadiobutton").pack(side="left", padx=(0, 4))
+        tab = ttk.Radiobutton(tabs, text=a.title, value=a.key, variable=chosen, command=picked,
+                              style="Tab.TRadiobutton")
+        tab.pack(side="left", padx=(0, 4))
+        tab_buttons.append(tab)
     label(tabs, fg=FAINT, bg=BAND, textvariable=about, font="small").pack(side="left", padx=(14, 0))
 
     foot = label(root, "To switch an app off without a laptop: a USB stick with a file named disable_nbtdash.txt "
@@ -456,6 +462,8 @@ def main():
         log.configure(state="disabled")
 
     def set_busy(on):
+        for tab in tab_buttons:      # an action and its result belong to the tab it was started on
+            tab.configure(state="disabled" if on else "normal")
         for b, only in app_buttons:
             b.configure(state="disabled" if on or only not in (None, ctl.app().key) else "normal")
         root.configure(cursor="watch" if on else "")

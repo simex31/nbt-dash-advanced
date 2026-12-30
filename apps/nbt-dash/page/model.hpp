@@ -52,6 +52,23 @@ struct UnitFaults {
     bool clean() const { return state == kRead && !incomplete && !more && count == 0; }
 };
 
+// a V8's second engine unit (0x13) shares the engine's place on the screens: its codes come after the first unit's. One
+// of the two not read makes the list incomplete, so it never counts as "no fault codes". FaultBook lists them apart
+inline void joinFaults(UnitFaults& engine, const UnitFaults& second) {
+    if (!second.unit || (engine.state != UnitFaults::kRead && second.state != UnitFaults::kRead)) return;
+    if (engine.state != UnitFaults::kRead || second.state != UnitFaults::kRead) {
+        if (second.state == UnitFaults::kRead) engine = second;
+        engine.incomplete = true;
+        return;
+    }
+    engine.more = engine.more || second.more;
+    engine.incomplete = engine.incomplete || second.incomplete;
+    for (unsigned i = 0; i < second.count; ++i) {
+        if (engine.count >= unsigned(kMaxCodes)) { engine.more = true; break; }
+        engine.codes[engine.count++] = second.codes[i];
+    }
+}
+
 // "active" when the code's test fails now (bit 0), "pending" when it failed this cycle but is not confirmed (bit 2
 // without bit 3), "stored" otherwise
 inline unsigned codeState(unsigned status) {
@@ -239,7 +256,7 @@ public:
     // F1 <scan> <ms> <units> / U <unit> <state> <nrc> <flags> <count> / D <code> <status>
     bool faults(const char* record) {
         if (!car_known_) return false;
-        UnitFaults units[2];
+        UnitFaults units[3];   // the engine, the gearbox, a V8's second engine unit
         const char* p = record;
         char line[96];
         long long scan = 0, ms = 0, count = 0;
@@ -258,7 +275,7 @@ public:
             } else if (!strcmp(tag, "U")) {
                 if (!head || !number(q, unit, 16) || !word(q, name, sizeof name) || !number(q, nrc, 16) ||
                     !number(q, flags) || !number(q, count)) return false;
-                const int slot = unit == 0x12 ? 0 : unit == 0x18 ? 1 : -1;   // twin-engine second unit: not shown
+                const int slot = unit == 0x12 ? 0 : unit == 0x18 ? 1 : unit == 0x13 ? 2 : -1;
                 current = slot;
                 if (slot < 0) continue;
                 UnitFaults& u = units[slot];
@@ -278,6 +295,7 @@ public:
             } else return false;
         }
         if (!head) return false;
+        joinFaults(units[0], units[2]);
         for (unsigned u = 0; u < 2; ++u) { faults_[u] = units[u]; sortCodes(faults_[u].codes, faults_[u].count); }
         scan_done_ = unsigned(scan);
         faults_ms_ = ms;
