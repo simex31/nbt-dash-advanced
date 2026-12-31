@@ -162,6 +162,15 @@ hud::Out g_queue[kQueue];
 unsigned g_qHead = 0, g_qCount = 0, g_qFull = 0, g_sendFailed = 0;
 long long g_sendingSince = 0;       // a send in progress since then (0: none)
 
+// what waits is given up, so that the commands that hide our fields still fit (or a phone route's first arrow is not wiped)
+unsigned dropWaiting() {
+    pthread_mutex_lock(&g_mx);
+    const unsigned n = g_qCount;
+    g_qCount = 0;
+    pthread_mutex_unlock(&g_mx);
+    return n;
+}
+
 struct QueueSink : hud::Sink {
     void send(const hud::Out& m) {
         pthread_mutex_lock(&g_mx);
@@ -175,14 +184,8 @@ struct QueueSink : hud::Sink {
         pthread_mutex_unlock(&g_mx);
         return n;
     }
+    unsigned drop() { return dropWaiting(); }
 };
-
-// what waits is given up, so that the commands that hide our fields still fit
-void dropWaiting() {
-    pthread_mutex_lock(&g_mx);
-    g_qCount = 0;
-    pthread_mutex_unlock(&g_mx);
-}
 
 void* sender(void*) {
     most::Msg m;                           // kept: its buffer goes round with the queue's

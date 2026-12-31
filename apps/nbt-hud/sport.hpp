@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The Sport HUD layout (design D): an M-style bent rev band with scale numbers, large gear, divider line and "SPORT"
-// label inside the arrow's drawing area of 207 x 152 (gear.hpp). While Sport is active, BMW's distance bar and texts
-// are hidden/emptied so the whole drawing area is clear.
+// The Sport HUD layout (design D): an M-style curved hockey-stick rev band with scale numbers, large gear, divider line
+// and live driving mode (driving.mode, no static text) inside the arrow's drawing area of 207 x 152 (gear.hpp).
+// While Sport is active, BMW's distance bar and rpm texts are hidden/emptied so the whole drawing area is clear.
+//
+// All rev-band and rail pieces are convex quads; all closed-loop digits/letters are split into overlapping simple
+// polygons (like gear.hpp, zero self-touching slits) so every shape stays safe on the cluster's polygon rasterizer.
 //
 // Colours (nbt-aacp PR 462 on 6WA-full colour HUD):
 //   0x0D  track background (grey by day, dark at night)
 //   0x02  active rpm band (orange by day and at night)
-//   0x04  rail, ticks, scale digits, gear, divider and label (white by day, orange at night)
+//   0x04  rail, ticks, scale digits, gear, divider and mode label (white by day, orange at night)
 #ifndef APPS_NBT_HUD_SPORT_HPP
 #define APPS_NBT_HUD_SPORT_HPP
 
@@ -21,7 +24,7 @@ enum {
     kSportSteps = 20,          // discrete fill steps along the rev band
     kSportTrackColour = 0x0D,  // unlit rev band
     kSportFillColour = 0x02,   // lit rev band (orange)
-    kSportInkColour = 0x04,    // rail, digits, gear, divider, label
+    kSportInkColour = 0x04,    // rail, ticks, digits, gear, divider, mode label
     // hockey-stick geometry inside 207 x 152: diagonal leg from (x0, y0) to bend (xb, yt), then horizontal to (x1, yt)
     kSportX0 = 14, kSportY0 = 56,
     kSportXb = 52, kSportYt = 18,
@@ -49,78 +52,6 @@ inline int sportLit(int rpm, int maxRpm, int was) {
     return lit;
 }
 
-inline void sportPt(Shape& s, int x, int y) {
-    const Point p = {x, y};
-    if (s.empty() || s.back().x != p.x || s.back().y != p.y) s.push_back(p);
-}
-
-// fraction t in [0, 1] along the hockey-stick rev band: [0, 1/maxK] climbs the diagonal leg, [1/maxK, 1] runs right
-inline void sportBandEdge(double t, int maxK, int& topX, int& topY, int& botX, int& botY) {
-    const double bend = 1.0 / double(maxK > 1 ? maxK : 6);
-    if (t <= bend) {
-        const double u = t / bend;
-        // diagonal leg from (kSportX0, kSportY0) to (kSportXb, kSportYt), perpendicular offset (+9, +9)
-        topX = int(floor(kSportX0 + (kSportXb - kSportX0) * u + 0.5));
-        topY = int(floor(kSportY0 + (kSportYt - kSportY0) * u + 0.5));
-        botX = topX + 9;
-        botY = topY + 9;
-    } else {
-        const double u = (t - bend) / (1.0 - bend);
-        topX = int(floor(kSportScaleX1 + (kSportX1 - kSportScaleX1) * u + 0.5));
-        topY = kSportYt;
-        botX = topX;
-        botY = kSportYt + kSportThick;
-    }
-}
-
-// filled ribbon along the hockey stick from t = 0 to t = frac
-inline Shape sportRibbon(double frac, int maxK) {
-    Shape s;
-    if (frac <= 0.0) return s;
-    if (frac > 1.0) frac = 1.0;
-    const double bend = 1.0 / double(maxK > 1 ? maxK : 6);
-    int tx0, ty0, bx0, by0, tx1, ty1, bx1, by1;
-    sportBandEdge(0.0, maxK, tx0, ty0, bx0, by0);
-    sportBandEdge(frac, maxK, tx1, ty1, bx1, by1);
-    if (frac <= bend) {
-        sportPt(s, tx0, ty0); sportPt(s, tx1, ty1);
-        sportPt(s, bx1, by1); sportPt(s, bx0, by0);
-    } else {
-        // top edge: start -> bend -> end; bottom edge: end -> inner bend -> start
-        sportPt(s, tx0, ty0);
-        sportPt(s, kSportXb, kSportYt);
-        sportPt(s, tx1, ty1);
-        sportPt(s, bx1, by1);
-        sportPt(s, kSportXb + 5, kSportYt + kSportThick);
-        sportPt(s, bx0, by0);
-    }
-    return s;
-}
-
-// top border rail with downward ticks at each thousand (0..maxK), drawn as one comb polygon
-inline Shape sportRail(int maxK) {
-    Shape s;
-    const int rx0 = kSportX0 - 4, ry0 = kSportY0 - 4;
-    const int rxb = kSportXb - 3, ryt = kSportYt - kSportRailGap - kSportRailThick;
-    const int rx1 = kSportX1 + 2;
-    const int ryBot = ryt + kSportRailThick;
-    // outer edge from bottom-left up to bend and across to right end
-    sportPt(s, rx0, ry0);
-    sportPt(s, rxb, ryt);
-    sportPt(s, rx1, ryt);
-    // inner edge returning left with ticks evenly spaced at maxK down to 1
-    for (int k = maxK; k >= 1; --k) {
-        const double u = double(k - 1) / double(maxK - 1);
-        const int x = int(floor(kSportScaleX1 + (kSportX1 - kSportScaleX1) * u + 0.5));
-        sportPt(s, x + 2, ryBot);
-        sportPt(s, x, ryBot + kSportTick);
-        sportPt(s, x - 2, ryBot);
-    }
-    sportPt(s, rxb + 1, ryBot);
-    sportPt(s, rx0 + 2, ry0 + 2);
-    return s;
-}
-
 // BMW CDS driving.mode integer mapping: 2 Comfort, 3 Basic, 4 Sport, 5 Sport+, 6 Race, 7 EcoPro, 8 EcoPro+, 9 Comfort+
 // Returns 0 when not known (no static fallback label).
 inline const char* driveModeLabel(int mode) {
@@ -137,40 +68,9 @@ inline const char* driveModeLabel(int mode) {
     }
 }
 
-// compact single-polygon glyphs in a 10 x 12 box (slit on closed loops so each digit/letter is 1 polygon)
-inline Shape sportGlyph(char c, int x, int y, int w = 10, int h = 12) {
-    static const signed char g0[] = {0,0, 10,0, 10,12, 0,12, 0,2, 2,2, 2,10, 8,10, 8,2, 0,2, -1};
-    static const signed char g1[] = {4,0, 7,0, 7,12, 4,12, 4,3, 1,4, 1,2, -1};
-    static const signed char g2[] = {0,0, 10,0, 10,7, 2,7, 2,10, 10,10, 10,12, 0,12, 0,5, 8,5, 8,2, 0,2, -1};
-    static const signed char g3[] = {0,0, 10,0, 10,12, 0,12, 0,10, 8,10, 8,7, 2,7, 2,5, 8,5, 8,2, 0,2, -1};
-    static const signed char g4[] = {0,0, 2,0, 2,5, 8,5, 8,0, 10,0, 10,12, 8,12, 8,7, 0,7, -1};
-    static const signed char g5[] = {10,0, 0,0, 0,7, 8,7, 8,10, 0,10, 0,12, 10,12, 10,5, 2,5, 2,2, 10,2, -1};
-    static const signed char g6[] = {10,0, 0,0, 0,12, 10,12, 10,5, 2,5, 2,7, 8,7, 8,10, 2,10, 2,2, 10,2, -1};
-    static const signed char g7[] = {0,0, 10,0, 10,2, 5,12, 2,12, 7,2, 0,2, -1};
-    static const signed char g8[] = {0,0, 10,0, 10,12, 0,12, 0,6, 2,6, 2,10, 8,10, 8,7, 2,7, 2,5, 8,5, 8,2, 2,2, 2,6, 0,6, -1};
-    static const signed char gA[] = {0,0, 10,0, 10,12, 8,12, 8,7, 2,7, 2,12, 0,12, 0,2, 2,2, 2,5, 8,5, 8,2, 0,2, -1};
-    static const signed char gB[] = {0,0, 9,0, 10,2, 10,5, 8,6, 10,7, 10,10, 9,12, 0,12, 0,6, 2,6, 2,10, 8,10, 8,7, 2,7, 2,5, 8,5, 8,2, 2,2, 2,6, 0,6, -1};
-    static const signed char gC[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,2, 10,2, -1};
-    static const signed char gE[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,7, 8,7, 8,5, 2,5, 2,2, 10,2, -1};
-    static const signed char gF[] = {10,0, 0,0, 0,12, 2,12, 2,7, 8,7, 8,5, 2,5, 2,2, 10,2, -1};
-    static const signed char gI[] = {2,0, 8,0, 8,2, 6,2, 6,10, 8,10, 8,12, 2,12, 2,10, 4,10, 4,2, 2,2, -1};
-    static const signed char gM[] = {0,12, 0,0, 2,0, 5,5, 8,0, 10,0, 10,12, 8,12, 8,4, 5,9, 2,4, 2,12, -1};
-    static const signed char gS[] = {10,0, 0,0, 0,7, 8,7, 8,10, 0,10, 0,12, 10,12, 10,5, 2,5, 2,2, 10,2, -1};
-    static const signed char gP[] = {0,0, 10,0, 10,7, 2,7, 2,12, 0,12, 0,2, 2,2, 2,5, 8,5, 8,2, 0,2, -1};
-    static const signed char gO[] = {0,0, 10,0, 10,12, 0,12, 0,2, 2,2, 2,10, 8,10, 8,2, 0,2, -1};
-    static const signed char gR[] = {0,0, 10,0, 10,7, 6,7, 10,12, 7,12, 4,7, 2,7, 2,12, 0,12, 0,2, 2,2, 2,5, 8,5, 8,2, 0,2, -1};
-    static const signed char gT[] = {0,0, 10,0, 10,2, 6,2, 6,12, 4,12, 4,2, 0,2, -1};
-    static const signed char gPlus[] = {4,2, 6,2, 6,5, 9,5, 9,7, 6,7, 6,10, 4,10, 4,7, 1,7, 1,5, 4,5, -1};
-    const signed char* p = 0;
-    if (c == '0') p = g0; else if (c == '1') p = g1; else if (c == '2') p = g2; else if (c == '3') p = g3;
-    else if (c == '4') p = g4; else if (c == '5') p = g5; else if (c == '6') p = g6; else if (c == '7') p = g7;
-    else if (c == '8') p = g8; else if (c == 'A') p = gA; else if (c == 'B') p = gB; else if (c == 'C') p = gC;
-    else if (c == 'E') p = gE; else if (c == 'F') p = gF; else if (c == 'I') p = gI; else if (c == 'M') p = gM;
-    else if (c == 'S') p = gS; else if (c == 'P') p = gP; else if (c == 'O') p = gO; else if (c == 'R') p = gR;
-    else if (c == 'T') p = gT; else if (c == '+') p = gPlus;
-    Shape s;
-    for (; p && *p >= 0; p += 2) sportPt(s, x + (p[0] * w + 5) / 10, y + (p[1] * h + 6) / 12);
-    return s;
+inline void sportPt(Shape& s, int x, int y) {
+    const Point p = {x, y};
+    if (s.empty() || s.back().x != p.x || s.back().y != p.y) s.push_back(p);
 }
 
 inline void pushColoured(std::vector<ColouredShape>& out, uint8_t colour, const Shape& shape) {
@@ -181,23 +81,158 @@ inline void pushColoured(std::vector<ColouredShape>& out, uint8_t colour, const 
     out.push_back(cs);
 }
 
+// smooth upper edge of the hockey stick for r in [0, maxK]: straight diagonal [0..0.7], quadratic Bezier bend [0.7..1.3],
+// then level horizontal [1.3..maxK]
+inline void sportEdge(double r, int maxK, double& x, double& y) {
+    const double step = double(kSportX1 - kSportScaleX1) / double(maxK > 1 ? maxK - 1 : 5);
+    const double b0x = kSportX0 + (kSportXb - kSportX0) * 0.72;
+    const double b0y = kSportY0 + (kSportYt - kSportY0) * 0.72;
+    const double b2x = kSportScaleX1 + 0.3 * step;
+    if (r <= 0.7) {
+        const double u = r / 0.7;
+        x = kSportX0 + (b0x - kSportX0) * u;
+        y = kSportY0 + (b0y - kSportY0) * u;
+    } else if (r < 1.3) {
+        // control point on the horizontal line along the diagonal tangent
+        const double b1x = b0x + (b0y - kSportYt);
+        const double t = (r - 0.7) / 0.6, u = 1.0 - t;
+        x = u * u * b0x + 2.0 * u * t * b1x + t * t * b2x;
+        y = u * u * b0y + 2.0 * u * t * kSportYt + t * t * kSportYt;
+    } else {
+        x = kSportScaleX1 + (r - 1.0) * step;
+        y = kSportYt;
+    }
+}
+
+// point offset perpendicular (down / right) from sportEdge(r) by `off` pixels
+inline void sportOffset(double r, int maxK, double off, int& ox, int& oy) {
+    const double eps = 0.02;
+    const double ra = r - eps < 0.0 ? 0.0 : r - eps;
+    const double rb = r + eps > double(maxK) ? double(maxK) : r + eps;
+    double ax, ay, bx, by, px, py;
+    sportEdge(ra, maxK, ax, ay);
+    sportEdge(rb, maxK, bx, by);
+    sportEdge(r, maxK, px, py);
+    const double dx = bx - ax, dy = by - ay;
+    const double len = sqrt(dx * dx + dy * dy);
+    const double nx = len > 1e-6 ? -dy / len : 0.0;
+    const double ny = len > 1e-6 ? dx / len : 1.0;
+    ox = int(floor(px + nx * off + 0.5));
+    oy = int(floor(py + ny * off + 0.5));
+}
+
+// emits a single smooth curved outline polygon along the hockey stick from r0 to r1 between perpendicular offsets
+// nearOff and farOff (4..10 vertices, always <= kShapePoints)
+inline Shape sportRibbon(double r0, double r1, double nearOff, double farOff, int maxK) {
+    Shape s;
+    if (r1 - r0 < 0.01) return s;
+    const double cuts[] = {0.0, 0.7, 1.0, 1.3, double(maxK)};
+    double pts[6];
+    int n = 0;
+    pts[n++] = r0;
+    for (int i = 0; i < 5; ++i)
+        if (cuts[i] > r0 + 0.01 && cuts[i] < r1 - 0.01) pts[n++] = cuts[i];
+    pts[n++] = r1;
+    for (int i = 0; i < n; ++i) {
+        int x, y;
+        sportOffset(pts[i], maxK, nearOff, x, y);
+        sportPt(s, x, y);
+    }
+    for (int i = n - 1; i >= 0; --i) {
+        int x, y;
+        sportOffset(pts[i], maxK, farOff, x, y);
+        sportPt(s, x, y);
+    }
+    return s;
+}
+
+// top border rail (curved diagonal+bend piece + horizontal comb with all ticks 1..maxK): 2 polygons total, <= 24 pts each
+inline void sportRail(std::vector<ColouredShape>& out, int maxK) {
+    const double nearOff = -(kSportRailGap + kSportRailThick);
+    const double farOff = -kSportRailGap;
+    pushColoured(out, kSportInkColour, sportRibbon(0.0, 1.3, nearOff, farOff, maxK));
+    const int ryTop = kSportYt - kSportRailGap - kSportRailThick;
+    const int ryBot = kSportYt - kSportRailGap;
+    const int x1 = kSportScaleX1;
+    const int xMax = kSportX1;
+    Shape comb;
+    sportPt(comb, x1 - 2, ryTop);
+    sportPt(comb, xMax + 2, ryTop);
+    for (int k = maxK; k >= 1; --k) {
+        const double u = double(k - 1) / double(maxK - 1);
+        const int x = int(floor(kSportScaleX1 + (kSportX1 - kSportScaleX1) * u + 0.5));
+        if (k < maxK) sportPt(comb, x + 2, ryBot);
+        sportPt(comb, x, ryBot + kSportTick);
+        if (k > 1) sportPt(comb, x - 2, ryBot);
+    }
+    pushColoured(out, kSportInkColour, comb);
+}
+
+// compact non-slit glyphs in a 10 x 12 box: closed loops are 2-3 overlapping simple polygons (like gear.hpp).
+// -1 ends a polygon, -2 ends the character.
+inline const signed char* sportGlyphStrokes(char c) {
+    static const signed char g0[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,2, 10,2, -1, 8,0, 10,0, 10,12, 8,12, -1, -2};
+    static const signed char g1[] = {4,0, 7,0, 7,12, 4,12, 4,3, 1,4, 1,2, -1, -2};
+    static const signed char g2[] = {0,0, 10,0, 10,7, 2,7, 2,10, 10,10, 10,12, 0,12, 0,5, 8,5, 8,2, 0,2, -1, -2};
+    static const signed char g3[] = {0,0, 10,0, 10,12, 0,12, 0,10, 8,10, 8,7, 2,7, 2,5, 8,5, 8,2, 0,2, -1, -2};
+    static const signed char g4[] = {0,0, 2,0, 2,5, 8,5, 8,0, 10,0, 10,12, 8,12, 8,7, 0,7, -1, -2};
+    static const signed char g5[] = {10,0, 0,0, 0,7, 8,7, 8,10, 0,10, 0,12, 10,12, 10,5, 2,5, 2,2, 10,2, -1, -2};
+    static const signed char g6[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,2, 10,2, -1, 0,5, 10,5, 10,12, 8,12, 8,7, 0,7, -1, -2};
+    static const signed char g7[] = {0,0, 10,0, 10,2, 5,12, 2,12, 7,2, 0,2, -1, -2};
+    static const signed char g8[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,2, 10,2, -1, 8,0, 10,0, 10,12, 8,12, 8,7, 0,7, 0,5, 8,5, -1, -2};
+    static const signed char gA[] = {0,12, 0,0, 10,0, 10,12, 8,12, 8,2, 2,2, 2,12, -1, 1,5, 9,5, 9,7, 1,7, -1, -2};
+    static const signed char gB[] = {9,0, 0,0, 0,12, 9,12, 9,10, 2,10, 2,2, 9,2, -1, 8,0, 10,2, 10,5, 8,6, 10,7, 10,10, 8,12, 8,7, 1,7, 1,5, 8,5, -1, -2};
+    static const signed char gC[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,2, 10,2, -1, -2};
+    static const signed char gE[] = {10,0, 0,0, 0,12, 10,12, 10,10, 2,10, 2,7, 8,7, 8,5, 2,5, 2,2, 10,2, -1, -2};
+    static const signed char gF[] = {10,0, 0,0, 0,12, 2,12, 2,7, 8,7, 8,5, 2,5, 2,2, 10,2, -1, -2};
+    static const signed char gI[] = {2,0, 8,0, 8,2, 6,2, 6,10, 8,10, 8,12, 2,12, 2,10, 4,10, 4,2, 2,2, -1, -2};
+    static const signed char gM[] = {0,12, 0,0, 2,0, 5,5, 8,0, 10,0, 10,12, 8,12, 8,4, 5,9, 2,4, 2,12, -1, -2};
+    static const signed char gS[] = {10,0, 0,0, 0,7, 8,7, 8,10, 0,10, 0,12, 10,12, 10,5, 2,5, 2,2, 10,2, -1, -2};
+    static const signed char gP[] = {0,0, 2,0, 2,12, 0,12, -1, 0,0, 10,0, 10,7, 0,7, 0,5, 8,5, 8,2, 0,2, -1, -2};
+    static const signed char gR[] = {0,0, 2,0, 2,12, 0,12, -1, 0,0, 10,0, 10,7, 0,7, 0,5, 8,5, 8,2, 0,2, -1, 4,6, 7,6, 10,12, 7,12, -1, -2};
+    static const signed char gT[] = {0,0, 10,0, 10,2, 6,2, 6,12, 4,12, 4,2, 0,2, -1, -2};
+    static const signed char gPlus[] = {4,2, 6,2, 6,5, 9,5, 9,7, 6,7, 6,10, 4,10, 4,7, 1,7, 1,5, 4,5, -1, -2};
+    switch (c) {
+        case '0': case 'O': return g0;
+        case '1': return g1; case '2': return g2; case '3': return g3; case '4': return g4;
+        case '5': return g5; case '6': return g6; case '7': return g7; case '8': return g8;
+        case 'A': return gA; case 'B': return gB; case 'C': return gC; case 'E': return gE;
+        case 'F': return gF; case 'I': return gI; case 'M': return gM; case 'S': return gS;
+        case 'P': return gP; case 'R': return gR; case 'T': return gT; case '+': return gPlus;
+        default: return 0;
+    }
+}
+
+inline void pushSportGlyph(std::vector<ColouredShape>& out, uint8_t colour, char c, int x, int y, int w = 10, int h = 12) {
+    const signed char* p = sportGlyphStrokes(c);
+    while (p && *p != -2) {
+        Shape s;
+        for (; *p >= 0; p += 2) sportPt(s, x + (p[0] * w + 5) / 10, y + (p[1] * h + 6) / 12);
+        ++p;
+        pushColoured(out, colour, s);
+    }
+}
+
 // the whole Sport HUD drawing, ordered by colour so style changes are minimal (3 calls)
 inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0) {
     const int maxK = maxRpm >= 7500 ? 8 : maxRpm >= 6500 ? 7 : 6;
     std::vector<ColouredShape> out;
-    // 1. unlit background track
-    pushColoured(out, kSportTrackColour, sportRibbon(1.0, maxK));
-    // 2. active rpm fill
-    if (lit > 0) pushColoured(out, kSportFillColour, sportRibbon(double(lit) / double(kSportSteps), maxK));
+    // 1. unlit background track (1 smooth curved outline)
+    pushColoured(out, kSportTrackColour, sportRibbon(0.0, double(maxK), 0.0, double(kSportThick), maxK));
+    // 2. active rpm fill (1 smooth curved outline)
+    if (lit > 0) {
+        const double r = double(lit) * double(maxK) / double(kSportSteps);
+        pushColoured(out, kSportFillColour, sportRibbon(0.0, r, 0.0, double(kSportThick), maxK));
+    }
     // 3. top border rail + ticks
-    pushColoured(out, kSportInkColour, sportRail(maxK));
+    sportRail(out, maxK);
     // 4. scale digits 0..maxK evenly aligned under the rail ticks
     const int dw = maxK >= 8 ? 8 : 9, dh = 10;
-    pushColoured(out, kSportInkColour, sportGlyph('0', kSportX0 + 8, kSportY0 + 12, dw, dh));
+    pushSportGlyph(out, kSportInkColour, '0', kSportX0 + 8, kSportY0 + 12, dw, dh);
     for (int k = 1; k <= maxK; ++k) {
         const double u = double(k - 1) / double(maxK - 1);
         const int x = int(floor(kSportScaleX1 + (kSportX1 - kSportScaleX1) * u + 0.5)) - dw / 2;
-        pushColoured(out, kSportInkColour, sportGlyph(char('0' + k), x, kSportYt + kSportThick + 6, dw, dh));
+        pushSportGlyph(out, kSportInkColour, char('0' + k), x, kSportYt + kSportThick + 6, dw, dh);
     }
     // 5. large gear centred below the horizontal part of the band
     const int midX = (kSportScaleX1 + kSportX1) / 2;
@@ -216,7 +251,7 @@ inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, in
         while (label[len]) ++len;
         const int lw = 10, lh = 12, gap = 3, total = len * lw + (len - 1) * gap;
         for (int i = 0; i < len; ++i)
-            pushColoured(out, kSportInkColour, sportGlyph(label[i], midX - total / 2 + i * (lw + gap), 114, lw, lh));
+            pushSportGlyph(out, kSportInkColour, label[i], midX - total / 2 + i * (lw + gap), 114, lw, lh);
     }
     return out;
 }

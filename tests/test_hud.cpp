@@ -585,6 +585,42 @@ struct SlowSent : Sent {
     SlowSent() : queued(0), most(0) {}
     void send(const hud::Out& m) { Sent::send(m); if (++queued > most) most = queued; }
     unsigned waiting() { return queued; }
+    unsigned drop() { const unsigned n = queued; queued = 0; return n; }
+};
+
+// the same with the queue itself: what is given up never goes out
+struct CutSent : Sent {
+    std::vector<size_t> queue; size_t next;
+    CutSent() : next(0) {}
+    void send(const hud::Out& m) { queue.push_back(v.size()); Sent::send(m); }
+    unsigned waiting() { return unsigned(queue.size() - next); }
+    unsigned drop() { const unsigned n = waiting(); next = queue.size(); return n; }
+};
+// the arrow's areas 04 and 05 in the cluster: what each holds and which is seen
+struct ArrowPair {
+    int ours[2]; bool arrow[2], seen[2], exchange;
+    explicit ArrowPair(bool e) : exchange(e) { ours[0] = ours[1] = 0; arrow[0] = arrow[1] = false; seen[0] = false; seen[1] = true; }
+    static int at(const hud::Out& c, size_t i) {
+        if (c.data.size() <= i + 1 || c.data[i]) return -1;
+        return c.data[i + 1] == 0x04 ? 0 : c.data[i + 1] == 0x05 ? 1 : -1;
+    }
+    void swap(int from, int to) {
+        const bool was = seen[to];
+        seen[to] = exchange ? seen[from] : true; seen[from] = exchange && was;
+    }
+    void take(const hud::Out& c) {
+        const int i = at(c, 0);
+        if (c.fblock != hud::kTerminal || i < 0) return;
+        if (c.fkt == 0x220) { ours[i] = 0; arrow[i] = false; }
+        if (c.fkt == 0x21D) ++ours[i];
+        if (c.fkt == 0x204) seen[i] = c.data[2] != 0;
+        if (c.fkt == 0x20E && at(c, 2) >= 0) swap(i, at(c, 2));
+    }
+    void arrowDrawn() { arrow[0] = true; swap(1, 0); ours[1] = 0; arrow[1] = false; }   // as nbt_cluster: 05 emptied last
+    bool arrowAlone() const {
+        for (int i = 0; i < 2; ++i) if (seen[i] && ours[i]) return false;
+        return (seen[0] && arrow[0]) || (seen[1] && arrow[1]);
+    }
 };
 
 void dial() {
@@ -729,11 +765,11 @@ void sport() {
     static const char gears[] = {0, 'P', 'R', 'N', '1', '2', '3', '4', '5', '6', '7', '8'};
     static const int modes[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
     for (int maxRpm = 6000; maxRpm <= 8000; maxRpm += 1000)
-        for (int lit = 0; lit <= hud::kSportSteps; lit += 5)
+        for (int lit = 0; lit <= hud::kSportSteps; ++lit)
             for (size_t gi = 0; gi < sizeof gears; ++gi)
                 for (size_t mi = 0; mi < sizeof modes / sizeof modes[0]; ++mi) {
                     const std::vector<hud::ColouredShape> shapes = hud::sportShapes(lit, maxRpm, gears[gi], modes[mi]);
-                    CHECK(shapes.size() >= (modes[mi] ? 13u : 8u));
+                    CHECK(shapes.size() >= (modes[mi] ? 16u : 12u) && shapes.size() <= 34u);
                     bool hasTrack = false, hasFill = false, hasInk = false;
                     for (size_t i = 0; i < shapes.size(); ++i) {
                         const uint8_t c = shapes[i].colour;
@@ -743,6 +779,7 @@ void sport() {
                         hasInk = hasInk || c == hud::kSportInkColour;
                         const hud::Shape& s = shapes[i].shape;
                         CHECK(s.size() >= 3 && s.size() <= size_t(hud::kShapePoints));
+                        if (gi == 0 || lit == 0) CHECK(simple(s));
                         for (size_t p = 0; p < s.size(); ++p)
                             CHECK(s[p].x >= 0 && s[p].x < 207 && s[p].y >= 0 && s[p].y < 152);
                     }
@@ -757,6 +794,8 @@ void sport() {
         CHECK(a.state() == hud::App::kDrawing && a.sportDrawn() && !a.dialDrawn() && !barShown(out));
         const size_t shapesBefore = out.count(hud::kTerminal, 0x21D);
         CHECK(shapesBefore >= 10 && out.count(hud::kTerminal, 0x20E) >= 2);
+        // always ends in drawB (05) with drawA (04) cleared so a phone route's first arrow into 04 never overlaps Sport
+        CHECK(out.last(0x220, hud::kF15.drawA) > out.last(0x20E, hud::kF15.drawA));
         CHECK(out.latin1(hud::kF15.dist).empty() && out.latin1(hud::kF15.unit).empty());
         // live driving.mode arrives: Sport redraws with divider + mode label
         w.driveMode = 5;
@@ -791,6 +830,49 @@ void sport() {
         a.setDraw(false); idle(a, t, 22000, 1500, w, &out);            // off and on again is one more try
         a.setDraw(true); idle(a, t, 26000, 1500, w, &out);
         CHECK(a.sportDrawn());
+    }
+    {   // slow-bus queue & redraw-rate check in worst-case Sport (8000 rpm, COMFORT+, revving + switching to Large)
+        Lines log; SlowSent out; hud::Options o = drawing(); o.gear = 'D'; o.maxRpm = 8000;
+        hud::App a(o, out, log); long long t = 0;
+        hud::World sw = up(); sw.gear = 8; sw.driveMode = 9;   // COMFORT+
+        size_t swaps = 0;
+        for (; t < 60000; t += 5) {
+            if (t % 15 == 0 && out.queued) --out.queued;
+            if (t % 100 == 0) { const int upR = int(t % 6000); a.take(rpm(700 + (upR < 3000 ? upR : 6000 - upR) * 2), t); }
+            if (t == 45000) a.setGear('B');
+            if (t == 47000) a.setGear('D');
+            if (t % 20 == 0) a.step(sw, t);
+            if (t == 10000) swaps = out.count(hud::kTerminal, 0x20E);
+        }
+        const double perSecond = double(out.count(hud::kTerminal, 0x20E) - swaps) / 2.0 / 50.0;
+        printf("Sport 8000 rpm COMFORT+ (15 ms/cmd): at most %u waiting, %.2f redraws/s\n", out.most, perSecond);
+        CHECK(out.most < 95 && perSecond >= 0.8);
+    }
+    // a phone's route starts at any point of a redraw: its first arrow, drawn into 04 without emptying it, is seen and stands
+    // alone. Whether 20E exchanges what the two areas show or shows the second one is not known: both. With confirmed shapes
+    // (as the F15) and without; the arrow's answers are not taken for ours, so the HUD is not hidden over it later
+    for (int kind = 0; kind < 8; ++kind) for (long long start = 10000; start < 12000; start += 40) {
+        Lines log; CutSent out; hud::Options o = drawing(); o.gear = kind & 2 ? 'C' : 'D'; o.barAck = (kind & 4) != 0;
+        hud::App a(o, out, log); hud::World sw = up(); sw.gear = 8; sw.driveMode = 5;
+        ArrowPair pair((kind & 1) != 0); size_t cut = 0; bool area = true;
+        for (long long t = 0; t < start + 5000; t += 5) {
+            if (t % 15 == 0 && out.waiting()) {
+                const hud::Out& c = out.v[out.queue[out.next++]];
+                pair.take(c);
+                if (c.fkt == 0x204 && c.data[1] == hud::kF15.area) area = c.data[2] != 0;
+                if (c.fblock == hud::kTerminal && c.op != hud::kOpStart) a.take(answer(c), t);
+            }
+            if (t % 100 == 0) { const int u = int(t % 6000); a.take(rpm(700 + (u < 3000 ? u : 6000 - u) * 4 / 3), t); }
+            if (t == start) { sw.navActive = true; cut = out.waiting(); }
+            if (t == start + 200) {
+                pair.arrowDrawn();
+                for (int n = 0; n < 6; ++n) a.take(foreign(0x21D, 0x04), t);
+                a.take(foreign(0x20E, 0x05), t);
+            }
+            if (t % 20 == 0) a.step(sw, t);
+            if (t == start) CHECK(out.waiting() <= (kind & 4 ? 9u : cut ? 4u : 0u));   // confirmed: "Route start" too
+        }
+        CHECK(pair.arrowAlone() && area);
     }
 }
 
@@ -1402,11 +1484,37 @@ void clusterElsewhere() {
     Lines log; Sent out;
     hud::App a(drawing(), out, log);
     hud::In hello = foreign(0xC01, 0); hello.src = 0x0102; hello.op = hud::kOpStatus;
+    hello.data[0] = 0x40;
     a.take(hello, 0);
     long long t = 0;
     idle(a, t, 1000, 812, up());
-    CHECK(log.has("cluster answers from 0102"));
+    CHECK(log.has("cluster answers from 0102") && log.has("HUD state C01 = 4000: HUD on"));
     CHECK(!out.v.empty() && out.v.back().dst == 0x0102);
+    // HUD switched off in iDrive (bit 0x4000 cleared): steps aside with kCodeHudOff, resumes when switched back on
+    hello.data[0] = 0x00;
+    a.take(hello, t);
+    idle(a, t, t + 500, 812, up());
+    CHECK(a.state() == hud::App::kAside && std::string(a.why()) == "HUD is switched off" && a.code() == hud::kCodeHudOff);
+    hello.data[0] = 0x40;
+    a.take(hello, t);
+    idle(a, t, t + 500, 812, up());
+    CHECK(a.state() == hud::App::kDrawing);
+    // link drop or iDrive restart clears hudOff so it cannot stay stuck if C01 is not sent again
+    hello.data[0] = 0x00;
+    a.take(hello, t);
+    idle(a, t, t + 500, 812, up());
+    CHECK(a.code() == hud::kCodeHudOff);
+    // somebody draws while it is off: their fields are left alone
+    const size_t before = out.v.size();
+    for (int i = 0; i < 5; ++i) { hud::In m = foreign(0x21D, 0x04); m.src = 0x0102; a.take(m, t); }
+    idle(a, t, t + 500, 812, up());
+    CHECK(a.code() == hud::kCodeOthers && out.v.size() == before);
+    idle(a, t, t + 30000, 812, up());
+    CHECK(a.code() == hud::kCodeHudOff);
+    hud::World down = up(); down.linkUp = false;
+    idle(a, t, t + 500, 812, down);
+    idle(a, t, t + 1000, 812, up());
+    CHECK(a.state() == hud::App::kDrawing);
 }
 
 // the draw guard (draw_guard.hpp) in a folder of its own

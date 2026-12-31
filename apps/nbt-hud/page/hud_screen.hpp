@@ -155,7 +155,8 @@ public:
             "Waiting: no MOST link",
             "Stopped",
             "iDrive is restarting",
-            "No answer from the HUD"};
+            "No answer from the HUD",
+            "HUD is off in iDrive"};
         return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 
@@ -267,20 +268,25 @@ private:
     // the service reads the engine speed itself, ten times a second
     static bool rpmChanged(void*, const bmw::BasicString<unsigned short>&) { return true; }
 
-    static int parseInt(const bmw::BasicString<unsigned short>& value) {
+    static int parseField(const bmw::BasicString<unsigned short>& value, const char* key) {
         const unsigned short* p = value.data();
+        char text[96];
+        size_t len = 0;
+        while (p && p[len] && len < sizeof text - 1) { text[len] = p[len] < 0x80 ? char(p[len]) : '?'; ++len; }
+        text[len] = 0;
+        const char* at = strstr(text, key);
+        if (!at) return 0;
+        at += strlen(key);
+        while (*at == ' ' || *at == '"') ++at;
         int number = 0;
-        for (unsigned i = 0; p && p[i] && i < 40; ++i) {
-            if (p[i] >= '0' && p[i] <= '9') { if (number < 100) number = number * 10 + p[i] - '0'; }
-            else if (number) break;
-        }
+        for (; *at >= '0' && *at <= '9'; ++at) if (number < 1000) number = number * 10 + (*at - '0');
         return number;
     }
 
     // {"gear":6} to the small RAM file the service reads, whole or not at all
     static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
         HudScreen& s = *static_cast<HudScreen*>(object);
-        const int number = parseInt(value);
+        const int number = parseField(value, "\"gear\":");
         if (number == s.gear_) return true;
         if (s.gear_ < 0) note("CDS driving.gear answers");
         s.gear_ = number;
@@ -298,7 +304,7 @@ private:
     // {"mode":4} to the small RAM file the service reads, whole or not at all
     static bool modeChanged(void* object, const bmw::BasicString<unsigned short>& value) {
         HudScreen& s = *static_cast<HudScreen*>(object);
-        const int number = parseInt(value);
+        const int number = parseField(value, "\"mode\":");
         if (number == s.mode_) return true;
         if (s.mode_ < 0) note("CDS driving.mode answers");
         s.mode_ = number;

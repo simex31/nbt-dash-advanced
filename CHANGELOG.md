@@ -3,6 +3,19 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.7.1 - 2026-12-31
+
+Fixes for Sport and for route starts. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- Sport: the rev band bends in a curve, and its numbers and letters are drawn without lines that touch themselves
+- A phone's route that starts while Dial or Sport is being drawn: the rest of the drawing is given up, so that it no longer
+  wipes the first arrow or stands beside it
+- With the HUD switched off in iDrive, nothing is drawn, and the page says so. The cluster's message for it is known from
+  other cars and was not seen in the F15 yet
+- The gear and the driving mode are read from iDrive's answer by name
+
 ## 0.7.0 - 2026-12-30
 
 A new HUD layout, Sport. Tested on a PC and in the emulator, not tried in a car yet.

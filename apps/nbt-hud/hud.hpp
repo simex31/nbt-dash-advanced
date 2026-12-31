@@ -59,6 +59,7 @@ public:
     virtual ~Sink() {}
     virtual void send(const Out& m) = 0;
     virtual unsigned waiting() { return 0; }   // commands not sent yet: the dial is not drawn on top of them
+    virtual unsigned drop() { return 0; }                     // what waits is given up (App::cutRedraw): how many
 };
 
 class Log {
@@ -294,7 +295,7 @@ public:
                                     // later one is somebody else's. The dial is drawn so often that ours would hide them
            kStartMatchMs = 500 };   // a bar sent as a Start gets no answer: a later one is somebody else's (answers take 223 ms)
 
-    Terminal() : kombi_(kKombiUsual), kombiSure_(false), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
+    Terminal() : kombi_(kKombiUsual), kombiSure_(false), hudPower_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
@@ -352,6 +353,19 @@ public:
             kombi_ = m.src; kombiSure_ = true;
         }
         if (m.src != kombi_) return;
+        // state word C01 from the cluster: bit 0x4000 says whether the HUD itself is switched on in iDrive
+        if (m.fkt == kStateWord && m.op == kOpStatus && m.data.size() >= 2) {
+            const unsigned v = (unsigned(m.data[0]) << 8) | m.data[1];
+            if (v != hudState_) {
+                if (hudPower_ == 0 && (v & kHudOnBit)) forgetRefusals();   // what it refused while it was off says nothing
+                hudState_ = v;
+                hudPower_ = (v & kHudOnBit) ? 1 : 0;
+                char line[64];
+                snprintf(line, sizeof line, "HUD state C01 = %04X: HUD %s", v, hudPower_ ? "on" : "off");
+                log.line(line);
+            }
+            return;
+        }
         // error 04, "no such operation", to a Start of ours: this cluster takes the bar and the shapes only as a
         // StartResultAck (F15 of 2026-12-28). An Error names no area, so the function and the time have to do
         if (m.op == kOpError && byteAt(m, 0) == kNoSuchOp && !startsRefused_ && startedLately(m.fkt, now)) {
@@ -483,7 +497,13 @@ public:
     unsigned shapeAcks() const { return shapeAcks_; }       // and those it confirmed
     unsigned foreign() const { return foreign_; }
     // HUD settings > Area test (area_test.hpp)
-    enum { kImageGetSize = 0xC04, kAddPicture = 0xC05 };
+    enum { kStateWord = 0xC01, kHudOnBit = 0x4000, kImageGetSize = 0xC04, kAddPicture = 0xC05 };
+    bool hudOff() const { return hudPower_ == 0; }
+    // the last n commands never went out: an answer to one like them is somebody else's
+    void neverSent(unsigned n) {
+        for (unsigned i = 0; i < n && i < unsigned(kPend); ++i) pend_[(next_ - 1 - i) % kPend].valid = false;
+    }
+    void forgetHudPower() { hudPower_ = -1; hudState_ = 0x10000; }
     unsigned testAcks(int i) const { return testAcks_[i]; }
     unsigned testErrors(int i) const { return testErrors_[i]; }
     void forgetTest(int i) { testAcks_[i] = testErrors_[i] = 0; }
@@ -612,6 +632,8 @@ private:
 
     uint16_t kombi_;
     bool kombiSure_;
+    int hudPower_;                       // C01 bit 0x4000: -1 unknown, 0 off, 1 on
+    unsigned hudState_;                  // last C01 state word heard from the cluster
     Pending pend_[kPend];
     unsigned next_;
     long long matchedMs_;                // when the command of the last match() was sent
@@ -853,6 +875,7 @@ public:
         if (state_ == kStopped) return;
         if (w.linkUp && linkSince_ < 0) linkSince_ = now;
         if (!w.linkUp) linkSince_ = -1;
+        if (!w.linkUp || w.hmiDown) term_.forgetHudPower();
         // iDrive went down or the link was lost during area test 2, when nothing could be sent: undone first of all
         if (frameSwapped_ && !shown_ && w.linkUp && !w.hmiDown) {
             log_.line("area test 2: frame 1 put back, the test had been cut off");
@@ -872,17 +895,20 @@ public:
             enter(kListening, refused_ ? "the draw guard's mark could not be written" : "switched off", now);
             return;
         }
-        if (w.navActive) navMs_ = now;
-        else if (navMs_ >= 0 && now - navMs_ >= kNavHoldMs) { navMs_ = -1; term_.forgetOthers(); }
+        if (w.navActive) {
+            if (navMs_ < 0 && w.linkUp && !w.hmiDown) cutRedraw(now);
+            navMs_ = now;
+        } else if (navMs_ >= 0 && now - navMs_ >= kNavHoldMs) { navMs_ = -1; term_.forgetOthers(); }
         tryAgain(now);
         const char* why = 0;
         bool phone = false, others = false;
         if (!w.linkUp) why = "no MOST link";
         else if (w.hmiDown) why = "iDrive is restarting";
         else if (w.settling) why = "just switched on";
-        else if (term_.refused()) why = "the cluster refuses our commands";
+        else if (term_.refused() && !term_.hudOff()) why = "the cluster refuses our commands";
         else if (navMs_ >= 0) { why = "the phone guides"; phone = true; }
         else if (term_.othersDraw(now)) { why = "someone else draws"; others = true; }
+        else if (term_.hudOff()) why = "HUD is switched off";    // after those two: their fields are not hidden
         else if (feed_.rpmMs() < 0) why = "no rpm heard yet";
         else if (now - feed_.rpmMs() > kFreshMs) why = "rpm not fresh";
         if (why) {
@@ -941,6 +967,7 @@ public:
         if (state_ == kDrawing)   // "showing" only once the cluster confirmed it
             return answer_ == kAnswered ? kCodeDrawing : answer_ == kNoAnswer ? kCodeNoAnswer : kCodeStarting;
         if (state_ == kListening) return kCodeListening;
+        if (!strcmp(why_, "HUD is switched off")) return kCodeHudOff;
         if (!strcmp(why_, "the phone guides")) return kCodePhone;
         if (!strcmp(why_, "someone else draws")) return kCodeOthers;
         if (!strcmp(why_, "no rpm heard yet")) return kCodeNoRpm;
@@ -1281,7 +1308,7 @@ private:
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
             send(clear(k, to), now);
-            if (drawn_ < kDialKey || redraw_) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
+            if (drawn_ < kDialKey || drawn_ >= kSportKey || redraw_) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
             for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
             send(swap(k, from, to, confirmed_), now);
         }
@@ -1289,7 +1316,8 @@ private:
         if (!drawn_) send(visible(k, kF15.drawB, true), now);
         drawn_ = key; dialMs_ = now; redraw_ = false;
     }
-    // design D (Sport): M-style bent rev band, scale numbers, large gear, divider and label in 04 / 05
+    // design D (Sport): M-style curved rev band, scale numbers, large gear, divider and live driving mode in 04 / 05.
+    // Always ends in 05 with 04 cleared (as drawGear/drawDial), so a phone route's first arrow into 04 never overlaps Sport.
     void drawSport(int key, long long now) {
         const uint16_t k = term_.kombi();
         const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_);
@@ -1363,6 +1391,18 @@ private:
                 : dial ? "draw guard: dial-attempt could not be written, no rpm dial until the HUD rpm is switched on again"
                        : "draw guard: gear-attempt could not be written, no drawn gear until the HUD rpm is switched on again");
         return false;
+    }
+    // a phone's route begins while the dial or Sport is still going out, which takes up to a second: what is left of it would
+    // wipe the first arrow, so it is given up. It can be cut off anywhere, before or after a swap: 05 is shown and 04 hidden
+    // by name, both emptied, as the arrow expects them. Not when somebody has drawn already: that may be the arrow
+    void cutRedraw(long long now) {
+        if (state_ != kDrawing || drawn_ < kDialKey || frameSwapped_ || !sink_.waiting()) return;
+        term_.neverSent(sink_.drop());
+        drawn_ = 0; redraw_ = false;
+        if (term_.othersDrewOnceSince(now - kNoticeMs)) return;
+        const uint16_t k = term_.kombi();
+        send(visible(k, kF15.drawA, false), now); send(visible(k, kF15.drawB, true), now);
+        send(clear(k, kF15.drawA), now); send(clear(k, kF15.drawB), now);
     }
     void eraseGear(long long now) {
         if (!drawn_) return;
