@@ -1452,8 +1452,12 @@ private:
         }
         // design A: the gear on the street line, above the rpm. The unit field beside the number has room for three digits
         // only (F15, 2026-12-28), so the rpm cannot go there. Not over a street somebody may just have written
+        // The driving mode stands on the same line in A, B and C: it is the HUD's top line of about 22 columns, which BMW shows
+        // together with its arrow, so it is clear of what B and C draw there. Sport draws the mode itself, unless it is refused
         std::string street;
         if (o_.gear == 'A' && gear_) { street = gear_ >= '1' && gear_ <= '8' ? "D" : ""; street += gear_; }
+        const char* const mode = o_.gear && (o_.gear != 'D' || sportRefused_) ? driveModeLabel(driveMode_) : 0;
+        if (mode) { if (!street.empty()) street += ' '; street += mode; }
         const std::string text = rpmText(feed_.rpm());
         const int value = barValue(feed_.rpm(), o_.maxRpm);
         bool any = false;
@@ -1463,6 +1467,7 @@ private:
         }
         if (street != shownStreet_ && !term_.othersDrewOnceSince(now - kNoticeMs)) {
             send(textUtf16(k, kF15.street, street), now);
+            if (shownStreet_.empty()) send(visible(k, kF15.street, true), now);    // the refresh leaves an empty line out
             shownStreet_ = street; any = true;
         }
         if (!barHidden_ && value != shownBar_) {

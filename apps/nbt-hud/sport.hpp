@@ -52,12 +52,14 @@ inline int sportLit(int rpm, int maxRpm, int was) {
     return lit;
 }
 
-// BMW CDS driving.mode integer mapping: 2 Comfort, 3 Basic, 4 Sport, 5 Sport+, 6 Race, 7 EcoPro, 8 EcoPro+, 9 Comfort+
+// BMW CDS driving.mode integer mapping: 2 Comfort, 3 Basic, 4 Sport, 5 Sport+, 6 Race, 7 EcoPro, 8 EcoPro+, 9 Comfort+.
+// 3 is the mode an F15 30d starts in (nbt-aacp's logs of 2026-12-28 and 30; 0 with the ignition off), which that car calls
+// COMFORT; it has no mode named Basic. The others were not seen in the car yet
 // Returns 0 when not known (no static fallback label).
 inline const char* driveModeLabel(int mode) {
     switch (mode) {
         case 2: return "COMFORT";
-        case 3: return "BASIC";
+        case 3: return "COMFORT";
         case 4: return "SPORT";
         case 5: return "SPORT+";
         case 6: return "RACE";

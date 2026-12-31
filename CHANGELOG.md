@@ -3,6 +3,21 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.7.3 - 2026-12-31
+
+The driving mode in every HUD layout. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- Text, Large and Dial show the driving mode on the line above the rpm, Text together with the gear ("D4 COMFORT"). It is
+  left out while iDrive does not say it. No gear stays as it was
+- The mode an F15 starts in is called COMFORT; Sport would have shown BASIC
+
+### Documentation
+
+- README: the drawing of the four HUD layouts shows the driving mode
+- docs/CAR-LOGS-F15-30D.md: what is known of the driving mode's numbers, and why D and S cannot be told apart yet
+
 ## 0.7.2 - 2026-12-31
 
 The HUD's area tests, for a parked car. Tested on a PC and in the emulator, not tried in a car yet.

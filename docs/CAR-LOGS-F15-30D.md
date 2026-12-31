@@ -99,6 +99,15 @@ Slow values repeat on their own rhythm: inside temperature about every 5 s, outs
 `driving.gear`: 1 is N, 2 is R, 3 is P, and 5 to 10 are the gears 1 to 6 (10 seen on 2026-12-30). That 11 and 12 are the
 gears 7 and 8 follows from those and was not seen.
 
+`driving.mode` is 3 at every start and 0 with the ignition off (nbt-aacp's plugin logs, 2026-12-28 and 30). It never
+changed otherwise, so the numbers of Sport and ECO PRO on this car are open. 3 is taken for COMFORT, the mode this car
+starts in; it was not compared with the car's display yet.
+
+**D, S or M.** Not found. iDrive's list of car values (in its program `HmiMain3D`) has `driving.gear` and nothing for the
+lever, and iDrive hands the gear on as the car sends it, one byte. No drive with the lever in S is noted, so it is open
+whether another message on MOST changes with it. To find out: tick Navigation log and move the lever from D to S and back
+a few times, some seconds each.
+
 ## MOST and the HUD
 
 - `05/00 CD0` is the engine speed: two bytes, big endian, a quarter rpm each (`0A 9E` = 679.5 rpm). 32 functions of this

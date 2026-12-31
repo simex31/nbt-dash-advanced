@@ -55,18 +55,19 @@ engine running, the car does not send the engine speed, and nothing is drawn.
   out. While driving, let a passenger note the time and the new limit at each change of the sign. `save-logs` fetches it.
   A restart of iDrive unticks it.
 
-![Drawing of the four HUD options: Text with D4 on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, Sport with a bent rev band, the 4 and the driving mode](../../docs/images/hud-gear-designs.png)
+![Drawing of the four HUD options: Text with D4 COMFORT on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, both with COMFORT above the rpm, Sport with a bent rev band, the 4 and the driving mode](../../docs/images/hud-gear-designs.png)
 
 *A drawing after photos of an F15's HUD at night, not a photo itself. Place, size and colour can differ in a car.*
 
 | Layout | File value | Shows |
 |---|---|---|
-| Text | `A` | the gear as text ("D4") on the line above the rpm, where navigation shows the street |
-| Large | `B` | the gear number drawn where the navigation arrow stands, the rpm as before |
-| Dial | `C` | the gear inside a round rpm dial in the arrow's place; BMW's bar is hidden meanwhile |
+| Text | `A` | the gear as text and the driving mode ("D4 COMFORT") on the line above the rpm, where navigation shows the street |
+| Large | `B` | the gear number drawn where the navigation arrow stands, the rpm as before, the driving mode on the line above it |
+| Dial | `C` | the gear inside a round rpm dial in the arrow's place, the driving mode on the line above the rpm; BMW's bar is hidden meanwhile |
 | Sport | `D` | an M-style bent rev band with scale numbers, large gear, and live driving mode (`driving.mode`, hidden when unknown) in the arrow's place; BMW's bar and rpm texts are hidden meanwhile |
 
-D, S and M cannot be told apart.
+The driving mode is left out while iDrive does not say it. D, S and M cannot be told apart: iDrive has no value for the
+gear lever, only for the gear.
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
 

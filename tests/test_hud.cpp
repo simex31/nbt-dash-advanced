@@ -457,6 +457,50 @@ void gears() {
         a.setDraw(false); idle(a, t, t + 600, 812, w, &out);           // hidden: nothing of it stays on the line
         CHECK(out.street() == "" && log.has("HUD fields hidden"));
     }
+    for (int i = 0; i < 5; ++i) {   // the driving mode on the top line in A, B and C; Sport draws its own, and no layout shows none
+        const char design = "\0ABCD"[i];
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = design;
+        hud::App a(o, out, log); long long t = 0;
+        hud::World m = up(); m.gear = 8;
+        const bool line = i >= 1 && i <= 3; const std::string gear = design == 'A' ? "D4" : "", with = design == 'A' ? "D4 " : "";
+        idle(a, t, 3000, 1480, m, &out);
+        CHECK(out.street() == gear);                                    // not known yet
+        m.driveMode = 3; idle(a, t, t + 1000, 1480, m, &out);
+        CHECK(out.street() == (line ? with + "COMFORT" : std::string()));
+        m.driveMode = 9; idle(a, t, t + 1000, 1480, m, &out);
+        CHECK(out.street() == (line ? with + "COMFORT+" : std::string()));
+        const int once = out.last(0x210, hud::kF15.street);
+        idle(a, t, t + 7000, 1480, m, &out);                            // not written again, only kept visible
+        CHECK(out.last(0x210, hud::kF15.street) == once);
+        if (line) CHECK(out.last(0x204, hud::kF15.street) > once && out.latin1(hud::kF15.dist) == "1480");
+        m.gear = 0; idle(a, t, t + 1500, 1480, m, &out);
+        CHECK(out.street() == (line ? "COMFORT+" : ""));
+        a.take(foreign(0x21D, 0x04), t);                                // somebody may have written a street: not over it
+        m.driveMode = 4; idle(a, t, t + 900, 1480, m, &out);
+        CHECK(out.street() == (line ? "COMFORT+" : ""));
+        idle(a, t, t + 600, 1480, m, &out);
+        CHECK(out.street() == (line ? "SPORT" : ""));
+        if (line) { a.setGear('D'); idle(a, t, t + 1500, 1480, m, &out); CHECK(out.street() == "" && a.sportDrawn()); a.setGear(design); idle(a, t, t + 1500, 1480, m, &out); CHECK(out.street() == "SPORT"); }
+        m.driveMode = 0; idle(a, t, t + 600, 1480, m, &out);            // not said any more
+        CHECK(out.street() == "");
+        m.driveMode = 7; idle(a, t, t + 600, 1480, m, &out);
+        a.setDraw(false); idle(a, t, t + 600, 1480, m, &out);           // hidden: nothing of it stays on the line
+        CHECK(out.street() == "" && log.has("HUD fields hidden"));
+    }
+    for (int i = 0; i < 6; ++i) {   // a phone's route: nobody draws: the mode is taken off the line. Its arrows come: the line is left to them
+        Lines log; Sent out; hud::Options o = drawing(); o.gear = "ABC"[i / 2];
+        hud::App a(o, out, log); long long t = 0;
+        hud::World m = up(); m.gear = 8; m.driveMode = 3;
+        idle(a, t, 3000, 1480, m, &out);
+        const int once = out.last(0x210, hud::kF15.street);
+        CHECK(out.street() == (i / 2 ? "COMFORT" : "D4 COMFORT") && out.last(0x204, hud::kF15.street) > once);
+        m.navActive = true;
+        idle(a, t, t + 300, 1480, m, &out);
+        if (i % 2) for (int n = 0; n < 6; ++n) a.take(foreign(0x21D, 0x04), t);
+        m.driveMode = 4; idle(a, t, t + 5000, 1480, m, &out);
+        if (i % 2) CHECK(out.last(0x210, hud::kF15.street) == once && log.has("left to who draws now"));
+        else CHECK(out.street() == "" && log.has("HUD fields hidden"));
+    }
     for (int design = 0; design < 3; ++design) {   // the F15 of 2026-12-28: error 04 to every bar and shape sent as a Start
         Lines log; Sent out; hud::Options o = drawing(); o.gear = design == 0 ? 0 : design == 1 ? 'B' : 'C';
         hud::App a(o, out, log); long long t = 0; size_t seen = 0, refused = 0;
@@ -758,7 +802,7 @@ void sport() {
     }
     // driving mode labels: known BMW CDS values and unknown -> 0 (no static text)
     CHECK(!hud::driveModeLabel(-1) && !hud::driveModeLabel(0) && !hud::driveModeLabel(1) && !hud::driveModeLabel(10));
-    CHECK(std::string(hud::driveModeLabel(2)) == "COMFORT" && std::string(hud::driveModeLabel(4)) == "SPORT");
+    CHECK(std::string(hud::driveModeLabel(2)) == "COMFORT" && std::string(hud::driveModeLabel(3)) == "COMFORT" && std::string(hud::driveModeLabel(4)) == "SPORT");
     CHECK(std::string(hud::driveModeLabel(5)) == "SPORT+" && std::string(hud::driveModeLabel(7)) == "ECO PRO");
     CHECK(std::string(hud::driveModeLabel(8)) == "ECO PRO+" && std::string(hud::driveModeLabel(9)) == "COMFORT+");
     // every combination of lit, maxRpm, gear and driving mode produces valid bounded polygons with allowed 6WA-full colours
@@ -820,7 +864,7 @@ void sport() {
             }
         }
         CHECK(log.has("refuses Sport's shapes") && !log.has("the dial's shapes") && !a.sportDrawn() && barShown(out) && a.state() == hud::App::kDrawing);
-        CHECK(out.latin1(hud::kF15.unit) == "rpm");
+        CHECK(out.latin1(hud::kF15.unit) == "rpm" && out.street() == "SPORT+");     // the mode as in the other layouts then
         a.setGear('C');                                                // refused for Sport only: the dial is tried
         idle(a, t, 18000, 1500, w, &out);
         CHECK(a.dialDrawn());

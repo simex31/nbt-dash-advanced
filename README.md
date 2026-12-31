@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.7.2](../../releases/tag/v0.7.2). NBT Dash 0.2.0 and NBT HUD
+> **Status: pre-release.** The current release is [0.7.3](../../releases/tag/v0.7.3). NBT Dash 0.2.0 and NBT HUD
 > 0.5.3 have run in one car, a 2014 X5 30d (F15); what later versions add has not been tried in a car. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots
@@ -57,7 +57,7 @@ values and fault codes are made up.
 
 **HUD options**, chosen on the page under HUD settings > Config:
 
-![Drawing of the four HUD options: Text with D4 on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, Sport with a bent rev band, the 4 and the driving mode](docs/images/hud-gear-designs.png)
+![Drawing of the four HUD options: Text with D4 COMFORT on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, both with COMFORT above the rpm, Sport with a bent rev band, the 4 and the driving mode](docs/images/hud-gear-designs.png)
 
 *A drawing. Place, size and colours can differ in a car.*
 
