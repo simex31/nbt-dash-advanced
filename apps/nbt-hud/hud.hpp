@@ -732,13 +732,15 @@ inline Out swap(uint16_t kombi, unsigned from, unsigned to, bool ack) {
     if (!ack) m.op = kOpStart;
     return m;
 }
-// a picture into an area; number: 1 to 200; x and y are signed 16-bit offsets
+// a picture into an area; number: 1 to 200; x and y are signed 16-bit offsets; tx 0 default, tx 3 for Frame 3 0x15
 inline Out picture(uint16_t kombi, unsigned area, uint8_t number, const std::vector<uint8_t>& packed,
-                   int x = 0, int y = 0, uint8_t fileType = kFormatRaw) {
+                   int x = 0, int y = 0, uint8_t fileType = kFormatRaw, uint32_t tx = 0) {
     std::vector<uint8_t> b; put16(b, area); put16(b, unsigned(x) & 0xFFFFu); put16(b, unsigned(y) & 0xFFFFu);
     b.push_back(fileType); b.push_back(1); b.push_back(1); b.push_back(number);      // file type, part 1 of 1
     b.insert(b.end(), packed.begin(), packed.end());
-    return terminal(kombi, Terminal::kAddPicture, b);
+    Out m = terminal(kombi, Terminal::kAddPicture, b);
+    m.tx = tx;
+    return m;
 }
 // how large an area is, asked as nbt_cluster does (inst 0 = 82/00, inst 2 = 82/02)
 inline Out askSize(uint16_t kombi, unsigned area, uint8_t inst = 0) {
@@ -780,7 +782,7 @@ public:
            kGearAfterMs = 1000,  // the gear is drawn this long after the fields were shown, not in the same burst
            kSizeMs = 1500,       // the area test waits so long for an area's size
            kPictureSumMs = 8000, // a picture is slow: up to 830 ms for one on nbt-aacp's car
-           kProbeGapMs = 2500,   // gap between test 4's format 0x01 and format 0x81 probes so errors stay distinct
+           kFrame3WaitMs = 1000, // both frames stay off ~1 s before Frame 3 swap (PR 462: < 300 ms stayed dark)
            kRestMs = 3000,       // an area hidden and shown again at once can stay dark (nbt-aacp, PR 462)
            kTestSumMs = 3000,    // and counts the answers so long after its drawing
            kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
@@ -795,7 +797,7 @@ public:
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), sportGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), sportRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
           confirmed_(false), redraw_(false), again_(0), refusedMs_(-1),
-          sportTextHidden_(false), wideHiddenMs_(-1), scanNext_(0), scanHudSent_(false), probeBSent_(false), frameSwapped_(false) {
+          sportTextHidden_(false), wideHiddenMs_(-1), scanNext_(0), scanHudSent_(false), frame3PrepMs_(-1), frameSwapped_(false), undoWaits_(false) {
         for (int i = 0; i < kTestCount; ++i) { const Test none = {false, false, false, false, 0}; test_[i] = none; }
         char line[160];
         snprintf(line, sizeof line, "options: %s%s%s, full bar at %d rpm, stops after %d min",
@@ -847,7 +849,7 @@ public:
         char line[48]; snprintf(line, sizeof line, "full bar at %d rpm", rpm); log_.line(line);
     }
 
-    // HUD settings > Area test: one of its four checkboxes (area_test.hpp)
+    // HUD settings > Area test: one of its three checkboxes (area_test.hpp)
     void setTest(int i, bool on) {
         if (i < 0 || i >= kTestCount || on == test_[i].on) return;
         test_[i].on = on;
@@ -864,11 +866,12 @@ public:
     void setDialGuard(DrawGuard* guard) { dialGuard_ = guard; }
     // and for Sport (design D), which sends about twice as much as the dial: the dial's proof says nothing about it
     void setSportGuard(DrawGuard* guard) { sportGuard_ = guard; }
-    // none of them counts as drawn during area test 2: frame 1 is out of sight and nothing is redrawn, which proves nothing
-    bool gearDrawn() const { return state_ == kDrawing && !frameSwapped_ && drawn_ > 0 && drawn_ < kDialKey; }
-    bool dialDrawn() const { return state_ == kDrawing && !frameSwapped_ && drawn_ >= kDialKey && drawn_ < kSportKey; }
-    bool sportDrawn() const { return state_ == kDrawing && !frameSwapped_ && drawn_ >= kSportKey; }
-    bool frameSwapped() const { return frameSwapped_; }      // area test 2's swap still has to be undone
+    // none of them counts as drawn in the second area test 2 waits with frame 1 off: nothing is seen or redrawn then
+    bool gearDrawn() const { return state_ == kDrawing && frame3PrepMs_ < 0 && drawn_ > 0 && drawn_ < kDialKey; }
+    bool dialDrawn() const { return state_ == kDrawing && frame3PrepMs_ < 0 && drawn_ >= kDialKey && drawn_ < kSportKey; }
+    bool sportDrawn() const { return state_ == kDrawing && frame3PrepMs_ < 0 && drawn_ >= kSportKey; }
+    bool frameSwapped() const { return frameSwapped_; }      // area test 2 has frame 3 over frame 1
+    bool framesToRestore() const { return frameSwapped_ || frame3PrepMs_ >= 0; }   // area test 2 still has to be undone
 
     void step(const World& w, long long now) {
         if (w.listening) feed_.summary(now, log_); else feed_.pause();
@@ -877,9 +880,12 @@ public:
         if (!w.linkUp) linkSince_ = -1;
         if (!w.linkUp || w.hmiDown) term_.forgetHudPower();
         // iDrive went down or the link was lost during area test 2, when nothing could be sent: undone first of all
-        if (frameSwapped_ && !shown_ && w.linkUp && !w.hmiDown) {
+        if (framesToRestore() && !shown_ && w.linkUp && !w.hmiDown) {
             log_.line("area test 2: frame 1 put back, the test had been cut off");
             restoreFrames(now);
+            // nothing of ours is drawn after this: the old rpm in frame 1 goes too, as hide() would have done
+            if ((w.stop || !o_.draw || refused_) && !w.navActive && !term_.othersDrewLately(now))
+                send(visible(term_.kombi(), kFrame1, false), now);
         }
         if (w.stop) {
             if (shown_ && w.linkUp && !w.hmiDown) leave(now);
@@ -916,6 +922,7 @@ public:
             if (shown_ && w.linkUp && !w.hmiDown) {
                 if (phone && quietSince_ < 0) { quietSince_ = now; routeStart(now); }
                 if (phone && !othersTook() && now - quietSince_ < kQuietMs) {   // quiet: "Route start" or the last rpm stands
+                    if (framesToRestore()) eraseTest(kTestFrame3, now, true);   // in frame 1, which area test 2 hides or covers
                     enter(kAside, why, now);
                     return;
                 }
@@ -1021,7 +1028,8 @@ private:
     }
     void subs(bool on, long long now) {
         for (size_t i = 0; i < kSubCount; ++i)
-            send(visible(term_.kombi(), kSubs[i], on && !(barHidden_ && kSubs[i] == kF15.bar)), now);
+            send(visible(term_.kombi(), kSubs[i], on && !(barHidden_ && kSubs[i] == kF15.bar) &&
+                         !(frameSwapped_ && (kSubs[i] == kJunctionUnit || kSubs[i] == kJunctionBar))), now);   // frame 3's own
     }
     // the fields we use made visible, the arrow pair emptied (a ghost of the last turn must not stand beside the rpm)
     void show(long long now) {
@@ -1040,49 +1048,45 @@ private:
         shown_ = true; shownRpm_.clear(); shownBar_ = -1; lastRefresh_ = now; lastDraw_ = -1;
         routeText_ = false; drawn_ = 0; shownAt_ = now; sportTextHidden_ = false;
         for (int i = 0; i < kTestCount; ++i) { test_[i].asked = test_[i].drawn = test_[i].summed = false; }
-        scanNext_ = 0; scanHudSent_ = false; probeBSent_ = false;
+        scanNext_ = 0; scanHudSent_ = false; frame3PrepMs_ = -1;
     }
     void send2(const Out& a, const Out& b, long long now, int test = -1) { send(a, now, test); send(b, now, test); }
     int wideOwner() const {
         for (int i = 0; i < kTestCount; ++i) if (testUsesWide(i) && test_[i].drawn) return i;
         return -1;
     }
-    // area test 2's swap taken back: only one that was sent, as a second one would swap the frames again
+    // area test 2 taken back, in its wait as well: the swap only if it was sent, as a second one would swap the frames
+    // again. Frame 1 is always shown: the arrows of whoever draws now stand in it. hide() hides it after this
     void restoreFrames(long long now) {
         const uint16_t k = term_.kombi();
-        send(swap(k, kFrame3, kFrame1, true), now, kTestFrame3);
+        if (frameSwapped_) send(swap(k, kFrame3, kFrame1, true), now, kTestFrame3);
         send2(clear(k, kWideA), clear(k, kWideB), now, kTestFrame3);
         send2(visible(k, kWideA, false), visible(k, kWideB, false), now, kTestFrame3);
         send(visible(k, kFrame3, false), now, kTestFrame3);
-        frameSwapped_ = false; wideHiddenMs_ = now;
+        send(visible(k, kFrame1, true), now, kTestFrame3);
+        frameSwapped_ = false; frame3PrepMs_ = -1; wideHiddenMs_ = now; undoWaits_ = true;
     }
-    void eraseTest(int i, long long now, bool restoreFrame1) {
+    void eraseTest(int i, long long now, bool restoreFields) {
         const uint16_t k = term_.kombi();
         if (!test_[i].drawn && i != kTestScan) {
             // only the size was asked: nothing of ours is in the HUD
         } else if (i == kTestFrame1) {
             send2(clear(k, kWideA), clear(k, kWideB), now, i);
             send2(visible(k, kWideA, false), visible(k, kWideB, false), now, i);
-            wideHiddenMs_ = now;
-        } else if (i == kTestFrame3 && frameSwapped_) {
+            wideHiddenMs_ = now; undoWaits_ = true;
+        } else if (i == kTestFrame3 && framesToRestore()) {
             restoreFrames(now);
-            if (restoreFrame1) {
-                send(visible(k, kFrame1, true), now);
+            if (restoreFields) {
                 subs(true, now);
                 shownRpm_.clear(); shownBar_ = -1;
             }
-        } else if (i == kTestProbe) {
-            send(clear(k, kWideA), now, i);
-            send(visible(k, kWideA, false), now, i);
-            wideHiddenMs_ = now;
-            probeBSent_ = false;
         } else if (i == kTestScan) {
             scanNext_ = 0; scanHudSent_ = false;
         }
         test_[i].asked = test_[i].drawn = test_[i].summed = false;
     }
-    void eraseTests(long long now, bool restoreFrame1) {
-        for (int i = 0; i < kTestCount; ++i) if (test_[i].drawn || test_[i].asked) eraseTest(i, now, restoreFrame1);
+    void eraseTests(long long now, bool restoreFields) {
+        for (int i = 0; i < kTestCount; ++i) if (test_[i].drawn || test_[i].asked) eraseTest(i, now, restoreFields);
     }
     // test 1: 286 x 150 picture in 15 and 16 on Frame 1 (PR 462 method)
     void sendFrame1Picture(int w, int h, bool known, long long now) {
@@ -1104,7 +1108,8 @@ private:
                  known ? "the cluster's size" : "a guess, no size heard", unsigned(packed.size()));
         log_.line(line);
     }
-    // test 2: 286 x 150 picture in 15 via Frame 3 swap (HUD-Plus / Wraith sequence)
+    // test 2 phase A: PR 462 Frame 3 overlay setup — hide Frame 1/2/3, 0x0F/0x12/0x14, 0x15/0x16, send C05 on tx 3,
+    // then wait kFrame3WaitMs (~1 s) before phase B swaps 16->15, 01->03 and re-shows Frame 1 underneath
     void sendFrame3Picture(int w, int h, bool known, long long now) {
         const uint16_t k = term_.kombi();
         Test& s = test_[kTestFrame3];
@@ -1116,18 +1121,30 @@ private:
             log_.line(line);
             return;
         }
+        send(visible(k, kFrame1, false), now, kTestFrame3);
+        send(visible(k, kFrame2, false), now, kTestFrame3);
         send(visible(k, kFrame3, false), now, kTestFrame3);
-        send(visible(k, kWideA, false), now, kTestFrame3);
-        send(visible(k, kWideB, true), now, kTestFrame3);
+        send2(visible(k, kWideA, false), visible(k, kWideB, false), now, kTestFrame3);
+        send(visible(k, kJunctionUnit, false), now, kTestFrame3);
+        send(visible(k, kJunctionDist, false), now, kTestFrame3);
         send(visible(k, kJunctionBar, false), now, kTestFrame3);
+        send(visible(k, kWideB, true), now, kTestFrame3);
         send(clear(k, kWideA), now, kTestFrame3);
-        send(picture(k, kWideA, 1, packed), now, kTestFrame3);
+        send(picture(k, kWideA, 1, packed, 0, 0, kFormatRaw, 3), now, kTestFrame3);
+        frame3PrepMs_ = now;
+        snprintf(line, sizeof line, "area test 2: a picture of %d x %d (%s), %u bytes, sent into 15 on tx 3 (waiting 1 s for frame 3)",
+                 w, h, known ? "the cluster's size" : "a guess, no size heard", unsigned(packed.size()));
+        log_.line(line);
+    }
+    // test 2 phase B: after ~1 s with both frames off, swap 16->15, swap 01->03, and re-show Frame 1 underneath
+    void finishFrame3Swap(long long now) {
+        const uint16_t k = term_.kombi();
         send(swap(k, kWideB, kWideA, true), now, kTestFrame3);
         send(swap(k, kFrame1, kFrame3, true), now, kTestFrame3);
-        frameSwapped_ = true;
-        snprintf(line, sizeof line, "area test 2: a picture of %d x %d (%s), %u bytes, sent into 15 via frame 3 swap", w, h,
-                 known ? "the cluster's size" : "a guess, no size heard", unsigned(packed.size()));
-        log_.line(line);
+        send(visible(k, kFrame1, true), now, kTestFrame3);
+        frameSwapped_ = undoWaits_ = true;
+        frame3PrepMs_ = -1;
+        test_[kTestFrame3].ms = now;
     }
     // test 3: read-only C04 sweep across 0x01..0x3F on 82/00 plus 0x15 on 82/02
     bool scanStep(long long now) {
@@ -1161,66 +1178,18 @@ private:
         }
         return false;
     }
-    // test 4: probe A (format 0x01 at x=-80) then probe B (headered format 0x81 at x=-80) on area 15
-    bool probeStep(long long now) {
-        Test& s = test_[kTestProbe];
-        if (!s.on) {
-            if (s.drawn) { eraseTest(kTestProbe, now, false); return true; }
-            s.asked = false;
-            return false;
-        }
-        if (term_.othersDrewOnceSince(now - kNoticeMs)) return false;
-        const int owner = wideOwner();
-        if (owner >= 0 && owner != kTestProbe) return false;
-        if (!s.asked && wideHiddenMs_ >= 0 && now - wideHiddenMs_ < kRestMs) return false;
-        const uint16_t k = term_.kombi();
-        if (!s.asked) {
-            term_.forgetTest(kTestProbe);
-            send(askSize(k, kWideA), now, kTestProbe);
-            s.asked = true; s.ms = now; probeBSent_ = false;
-            return true;
-        }
-        int w = kWideW, h = kWideH;
-        const bool known = term_.wideSize(w, h);
-        if (!s.drawn) {
-            if (!known && now - s.ms < kSizeMs) return false;
-            const std::vector<uint8_t> packed = w <= 400 && h <= 300 ? packPicture(testPicture(w, h, 4)) : std::vector<uint8_t>();
-            s.drawn = true; s.summed = false; s.ms = now; probeBSent_ = false;
-            if (!packed.empty() && packed.size() <= size_t(kPictureMax)) {
-                send(clear(k, kWideA), now, kTestProbe);
-                send(picture(k, kWideA, 2, packed, kProbeX, 0, kFormatRaw), now, kTestProbe);
-                send(visible(k, kWideA, true), now, kTestProbe);
-                char line[160];
-                snprintf(line, sizeof line, "area test 4: probe A (fmt 01, x=%d, %d x %d, %u bytes) sent into 15",
-                         int(kProbeX), w, h, unsigned(packed.size()));
-                log_.line(line);
-            }
-            return true;
-        }
-        if (!probeBSent_ && now - s.ms >= kProbeGapMs) {
-            const std::vector<uint8_t> hdr = packPictureHeader(probePicture(kProbeW, kProbeH));
-            send(picture(k, kWideA, 3, hdr, kProbeX, 0, kFormatHdr), now, kTestProbe);
-            probeBSent_ = true; s.ms = now;
-            char line[160];
-            snprintf(line, sizeof line, "area test 4: probe B (fmt 81, x=%d, %d x %d, %u bytes) sent into 15",
-                     int(kProbeX), int(kProbeW), int(kProbeH), unsigned(hdr.size()));
-            log_.line(line);
-            return true;
-        }
-        if (probeBSent_ && !s.summed && now - s.ms >= kPictureSumMs) {
-            s.summed = true;
-            char line[120];
-            snprintf(line, sizeof line, "area test 4: %u commands confirmed, %u refused", term_.testAcks(kTestProbe), term_.testErrors(kTestProbe));
-            log_.line(line);
-        }
-        return false;
-    }
     // one step of the area tests, with the send queue empty. True when something was sent
     bool testStep(long long now) {
         // untick cleanups first so switching between wide tests frees 15/16 right away
         for (int i = 0; i < kTestCount; ++i) {
             if (!test_[i].on && test_[i].drawn) { eraseTest(i, now, true); return true; }
             if (!test_[i].on) test_[i].asked = false;
+        }
+        if (frame3PrepMs_ >= 0) {
+            // somebody just drew: a route may have begun, frame 1 is theirs. The test starts again once it is quiet
+            if (term_.othersDrewOnceSince(now - kNoticeMs)) { eraseTest(kTestFrame3, now, false); return true; }
+            if (now - frame3PrepMs_ >= kFrame3WaitMs) { finishFrame3Swap(now); return true; }
+            return false;
         }
         if (scanStep(now)) return true;
         for (int i = 0; i < 2; ++i) {
@@ -1229,7 +1198,7 @@ private:
             if (term_.othersDrewOnceSince(now - kNoticeMs)) continue;
             const int owner = wideOwner();
             if (owner >= 0 && owner != i) continue;
-            if (!s.asked && wideHiddenMs_ >= 0 && now - wideHiddenMs_ < kRestMs) continue;
+            if (!s.drawn && wideHiddenMs_ >= 0 && now - wideHiddenMs_ < kRestMs) continue;
             const uint16_t k = term_.kombi();
             if (!s.asked) {
                 term_.forgetTest(i);
@@ -1252,7 +1221,6 @@ private:
                 log_.line(line);
             }
         }
-        if (probeStep(now)) return true;
         return false;
     }
     void heardGear(int number) {
@@ -1394,9 +1362,10 @@ private:
     }
     // a phone's route begins while the dial or Sport is still going out, which takes up to a second: what is left of it would
     // wipe the first arrow, so it is given up. It can be cut off anywhere, before or after a swap: 05 is shown and 04 hidden
-    // by name, both emptied, as the arrow expects them. Not when somebody has drawn already: that may be the arrow
+    // by name, both emptied, as the arrow expects them. Not when somebody has drawn already: that may be the arrow. And not while area test
+    // 2's swap or the clearing up of a test may still wait: dropped, it would never be done
     void cutRedraw(long long now) {
-        if (state_ != kDrawing || drawn_ < kDialKey || frameSwapped_ || !sink_.waiting()) return;
+        if (state_ != kDrawing || drawn_ < kDialKey || undoWaits_ || !sink_.waiting()) return;
         term_.neverSent(sink_.drop());
         drawn_ = 0; redraw_ = false;
         if (term_.othersDrewOnceSince(now - kNoticeMs)) return;
@@ -1464,19 +1433,11 @@ private:
         // nothing new until everything before it went out: on a slow bus the HUD gets the newest rpm less often, instead
         // of a queue of old ones that fills up
         if (sink_.waiting()) return;
+        undoWaits_ = false;
         const uint16_t k = term_.kombi();
         chooseForm();
         if (testStep(now)) { lastDraw_ = now; return; }
-        if (frameSwapped_) {
-            // while frame 3 holds the wide test picture, do not re-show frame 1 or 0x14
-            if (now - lastRefresh_ >= kRefreshMs) {
-                send(visible(k, kFrame3, true), now, kTestFrame3);
-                send(visible(k, kWideA, true), now, kTestFrame3);
-                lastRefresh_ = now;
-                lastDraw_ = now;
-            }
-            return;
-        }
+        if (frame3PrepMs_ >= 0) return;   // keep both frames off during the 1 s pre-swap pause
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
             send(visible(k, kF15.area, true), now);
             send(visible(k, kF15.dist, true), now);
@@ -1485,7 +1446,7 @@ private:
             subs(true, now);
             if (drawn_) send(visible(k, kF15.drawB, true), now);
             if (test_[kTestFrame1].drawn) send2(visible(k, kWideA, true), visible(k, kWideB, true), now, kTestFrame1);
-            if (test_[kTestProbe].drawn) send(visible(k, kWideA, true), now, kTestProbe);
+            if (frameSwapped_) send2(visible(k, kFrame3, true), visible(k, kWideA, true), now, kTestFrame3);   // over frame 1
             shownRpm_.clear(); shownBar_ = -1;
             lastRefresh_ = now;
         }
@@ -1573,8 +1534,9 @@ private:
     long long wideHiddenMs_;                        // when 15/16 was last hidden, -1 never
     unsigned scanNext_;                             // next handle for area test 3
     bool scanHudSent_;                              // 82/02 probe sent
-    bool probeBSent_;                               // area test 4's format 0x81 probe sent
+    long long frame3PrepMs_;                        // area test 2's 1 s off-window before swapping frames, -1 none
     bool frameSwapped_;                             // area test 2 swapped the frames 1 and 3 and has not undone it yet
+    bool undoWaits_;                                // that swap, or the undoing of a test, may still be in the send queue
 };
 
 }

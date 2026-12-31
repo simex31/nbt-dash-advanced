@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.7.1](../../releases/tag/v0.7.1). NBT Dash 0.2.0 and NBT HUD
+> **Status: pre-release.** The current release is [0.7.2](../../releases/tag/v0.7.2). NBT Dash 0.2.0 and NBT HUD
 > 0.5.3 have run in one car, a 2014 X5 30d (F15); what later versions add has not been tried in a car. Other cars and engines have not been tested. Use it at your own risk.
 
 ## Screenshots

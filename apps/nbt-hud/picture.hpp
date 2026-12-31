@@ -5,12 +5,10 @@
 // (nbt-aacp, PR 462) and on an F15 with an NBT Evo (LeongKY's HUD-Plus guide). What is known of the format:
 //   [area u16][x i16][y i16][file type][part 1][of 1][picture's number][data]
 //   - "part 1 of 0", as nbt_cluster sends it to a 6WB, shows nothing on a 6WA (PR 462)
-//   - format 0x01 (6WA-full): headerless, picture has to be exactly as large as its area
-//   - format 0x81 (6WB): 4-byte [w u16][h u16] header before the RLE32 stream
-//   - data, NBT_RLE32: [0x80 | n][A B G R] is n times that pixel, n 2 to 127; [n][n x A B G R] single ones; rows without
-//     a break, zeros at the end up to a multiple of 8 bytes, at least one. A = 0 is transparent
-//   - on transmission type 0, as all our commands, more than about 6 KB fail with error 0C (nbt-aacp's
-//     CLUSTER-HUDTERMINAL.md); 1.4 KB took 250 to 420 ms there, 5.7 KB 830 ms
+// format 0x01 (6WA-full): headerless, picture has to be exactly as large as its area
+// data, NBT_RLE32: [0x80 | n][A B G R] is n times that pixel, n 2 to 127; [n][n x A B G R] single ones; rows without
+//   a break, zeros at the end up to a multiple of 8 bytes, at least one. A = 0 is transparent
+// on transmission type 0 more than about 6 KB fail with error 0C; PR 462 sends 0x15 pictures on tx 3 (junction channel)
 #ifndef APPS_NBT_HUD_PICTURE_HPP
 #define APPS_NBT_HUD_PICTURE_HPP
 
@@ -56,18 +54,7 @@ inline std::vector<uint8_t> packPicture(const Picture& p) {
     return out;
 }
 
-// format 0x81 payload: [w u16][h u16] followed by the NBT_RLE32 stream
-inline std::vector<uint8_t> packPictureHeader(const Picture& p) {
-    const std::vector<uint8_t> body = packPicture(p);
-    std::vector<uint8_t> out;
-    out.reserve(4 + body.size());
-    out.push_back(uint8_t(p.w >> 8)); out.push_back(uint8_t(p.w));
-    out.push_back(uint8_t(p.h >> 8)); out.push_back(uint8_t(p.h));
-    out.insert(out.end(), body.begin(), body.end());
-    return out;
-}
-
-// simple blocky digits 1, 2 or 4 inside [x, x + span) x [y, y + tall) so photos show which test ran
+// simple blocky digits 1 or 2 inside [x, x + span) x [y, y + tall) so photos show which test ran
 inline void drawTestDigit(Picture& p, int digit, int x, int y, int span, int tall, int stroke, uint32_t colour) {
     if (digit == 2) {
         const int mid = y + (tall - stroke) / 2;
@@ -76,11 +63,6 @@ inline void drawTestDigit(Picture& p, int digit, int x, int y, int span, int tal
         p.box(x, mid, x + span, mid + stroke, colour);
         p.box(x, mid, x + stroke, y + tall, colour);
         p.box(x, y + tall - stroke, x + span, y + tall, colour);
-    } else if (digit == 4) {
-        const int mid = y + (tall - stroke) / 2;
-        p.box(x, y, x + stroke, mid + stroke, colour);
-        p.box(x, mid, x + span, mid + stroke, colour);
-        p.box(x + span - stroke, y, x + span, y + tall, colour);
     } else {
         const int cx = x + (span - stroke) / 2;
         p.box(cx, y, cx + stroke, y + tall, colour);
@@ -88,7 +70,7 @@ inline void drawTestDigit(Picture& p, int digit, int x, int y, int span, int tal
     }
 }
 
-// what area test 1, 2 and 4A show: yellow corners, three white digits (1, 2 or 4) at left, middle and right, and below
+// what area test 1 and 2 show: yellow corners, three white digits (1 or 2) at left, middle and right, and below
 // them blocks of colour that begin at the very left, so a photo shows the place, what is cut off, and which colours
 // stay with the headlights on
 enum { kTestColours = 5 };
@@ -110,14 +92,6 @@ inline Picture testPicture(int w, int h, int digit = 1) {
     for (int k = 0; k < 3; ++k) drawTestDigit(p, digit, at[k], top, span, tall, stroke, white);
     const int block = w / 7, from = h * 6 / 10, to = h * 8 / 10;
     for (int k = 0; k < kTestColours; ++k) p.box(k * block, from, (k + 1) * block, to, testColour(k));
-    return p;
-}
-
-// tiny bordered square for test 4's format 0x81 probe
-inline Picture probePicture(int w, int h) {
-    Picture p(w, h);
-    p.box(0, 0, w, h, 0xFFFF0000u);
-    if (w > 6 && h > 6) p.box(3, 3, w - 3, h - 3, 0xFFFFFFFFu);
     return p;
 }
 

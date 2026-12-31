@@ -453,7 +453,7 @@ int main(int argc, char** argv) {
         if (lastFiles < 0 || now - lastFiles >= 500) {
             lastFiles = now;
             app.setBarAck(exists(NBTHUD_BAR_ACK));   // a run by hand too
-            static const char* const areas[hud::kTestCount] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3", RAM3_NBTHUD_AREA "4"};
+            static const char* const areas[hud::kTestCount] = {RAM3_NBTHUD_AREA "1", RAM3_NBTHUD_AREA "2", RAM3_NBTHUD_AREA "3"};
             for (int i = 0; i < hud::kTestCount; ++i) app.setTest(i, exists(areas[i]));
             const bool nav = exists(RAM3_NBTHUD_NAV);
             if (nav != navLog.on()) {
@@ -493,9 +493,9 @@ int main(int argc, char** argv) {
             unlink(NBTHUD_DRAW);   // flash that took no mark may not take this either: off for now all the same
             app.setDraw(false);
         }
-        // switched off: once the fields are hidden and those commands are out, nothing is taken in any more. Area test 2's
-        // swap is undone first, which has to wait for the link or iDrive when they are down
-        if (service && listening && !app.drawing() && !stopWhy && !out.waiting() && !app.frameSwapped()) {
+        // switched off: once the fields are hidden and those commands are out, nothing is taken in any more. Area test 2
+        // is undone first, which has to wait for the link or iDrive when they are down
+        if (service && listening && !app.drawing() && !stopWhy && !out.waiting() && !app.framesToRestore()) {
             listening = false;
             takeIn(false);
             log.line("off: no messages are taken in");

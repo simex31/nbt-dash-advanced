@@ -981,8 +981,7 @@ void pictures() {
     hud::Picture noise(37, 11);
     for (size_t i = 0; i < noise.px.size(); ++i) noise.px[i] = i < 150 ? 0xFF000000u + unsigned(i) * 77 : (i / 9 % 3) * 0x01020304u;
     const hud::Picture all[] = {noise, hud::testPicture(286, 150, 1), hud::testPicture(286, 150, 2),
-                                hud::testPicture(286, 150, 4), hud::testPicture(180, 60, 1),
-                                hud::testPicture(16, 16, 2), hud::probePicture(32, 32), hud::Picture(127, 2)};
+                                hud::testPicture(180, 60, 1), hud::testPicture(16, 16, 2), hud::Picture(127, 2)};
     for (size_t n = 0; n < sizeof all / sizeof all[0]; ++n) {
         const std::vector<uint8_t> d = hud::packPicture(all[n]);
         std::vector<uint32_t> px;
@@ -1000,21 +999,87 @@ void pictures() {
         }
         CHECK(px == all[n].px && d.size() - at >= 1 && d.size() - at <= 8);
     }
-    for (int d = 1; d <= 4; ++d) {
-        if (d == 3) continue;
+    for (int d = 1; d <= 2; ++d) {
         const size_t bytes = hud::packPicture(hud::testPicture(286, 150, d)).size();
         printf("area test %d's picture: %u bytes\n", d, unsigned(bytes));
         CHECK(bytes <= size_t(hud::kPictureMax));
     }
-    const std::vector<uint8_t> hdr = hud::packPictureHeader(hud::probePicture(32, 32));
-    CHECK(hdr.size() > 4 && hdr[0] == 0 && hdr[1] == 32 && hdr[2] == 0 && hdr[3] == 32 && hdr.size() <= size_t(hud::kPictureMax));
+}
+
+// the frames 01 and 03 and the areas 15 and 16 in the cluster, from what the queue really sent
+struct Frames {
+    bool on[256], exchange; int swapped;
+    explicit Frames(bool e) : exchange(e), swapped(0) { for (int i = 0; i < 256; ++i) on[i] = false; on[1] = true; }
+    void take(const hud::Out& c) {
+        if (c.fblock != hud::kTerminal || c.data.size() < 3) return;
+        const int from = c.data[1];
+        if (c.fkt == 0x204) on[from] = c.data[2] != 0;
+        if (c.fkt == 0x20E && c.data.size() == 4) {
+            const int to = c.data[3]; const bool was = on[to];
+            on[to] = exchange ? on[from] : true; on[from] = exchange && was;
+            if (from == 1 && to == 3) ++swapped;
+            if (from == 3 && to == 1) --swapped;
+        }
+    }
+};
+// area test 2 cut off at any moment, also with its commands still in the queue: every swap sent is undone, nothing of it
+// stays, and frame 1 is on for whoever draws. The test is unticked 1 s later, so that it does not start again
+void cutFrameTest() {
+    enum { kRoute, kRouteQuiet, kOthers, kOnce, kLink, kLinkRoute, kLinkOff, kOff, kUntick, kUntickRoute, kEvents };
+    for (int kind = 0; kind < 4; ++kind) for (int e = 0; e < kEvents; ++e) {
+        unsigned dark = 0, left = 0, wrong = 0, prep = 0, quiet = 0, over = 0, stale = 0, most = 0;
+        for (long long at = 2060; at < 6400; at += 60) {
+            const long long soon = 20 + at / 60 % 5 * 20;         // the route begins so long after the untick
+            size_t then = 0; bool open = false;
+            Lines log; CutSent out; hud::Options o = drawing(); o.gear = kind & 2 ? 'D' : 'A';
+            hud::App a(o, out, log); hud::World w = up(); w.gear = 8; Frames f((kind & 1) != 0);
+            for (long long t = 0; t < at + 6000; t += 5) {
+                if (t % 15 == 0 && out.waiting()) {
+                    const hud::Out c = out.v[out.queue[out.next++]];
+                    f.take(c);
+                    if (c.fblock == hud::kTerminal && c.op != hud::kOpStart) {
+                        hud::In m = answer(c);
+                        if (c.fkt == 0xC04) { hud::put16(m.data, 286); hud::put16(m.data, 150); }
+                        a.take(m, t);
+                    }
+                }
+                if (t == 2000) a.setTest(hud::kTestFrame3, true);
+                if (t == at) {
+                    if (a.framesToRestore() && !a.frameSwapped()) ++prep;
+                    then = out.v.size(); open = a.framesToRestore();
+                    if (e == kOnce) a.take(foreign(0x21D, 0x04), t);
+                    if (e == kRoute || e == kRouteQuiet) w.navActive = true;
+                    if (e == kLink || e == kLinkRoute || e == kLinkOff) w.linkUp = false;
+                    if (e == kOff || e == kLinkOff) a.setDraw(false);
+                    if (e == kUntick || e == kUntickRoute) a.setTest(hud::kTestFrame3, false);
+                }
+                if (e == kUntickRoute && t == at + soon) w.navActive = true;
+                if ((e == kOthers && t == at) || ((e == kRoute || e == kUntickRoute) && t == at + 300))
+                    for (int n = 0; n < 6; ++n) a.take(foreign(0x21D, 0x04), t);
+                if (e == kRouteQuiet && t == at + 2500 && (!f.on[1] || f.on[3])) ++quiet;    // the last rpm or "Route start" is to be seen
+                if (t == at + 1000) { w.linkUp = true; if (e == kLinkRoute) w.navActive = true; a.setTest(hud::kTestFrame3, false); }
+                if (t % 100 == 0) a.take(rpm(t % 2000 < 1000 ? 812 : 4000), t);
+                if (t % 20 == 0) a.step(w, t);
+                if (out.waiting() > most) most = out.waiting();
+                if (e == kOnce && t > at && t < at + 1000)
+                    for (; then < out.v.size(); ++then) if (out.v[then].fkt == 0x20E && out.v[then].data[1] == 0x01) ++over;
+            }
+            if (e == kLinkOff && open && f.on[1]) ++stale;
+            if (!f.on[1] && e != kLinkOff && e != kOff && e != kRouteQuiet) ++dark;      // those hide our fields, frame 1 with them
+            if (f.on[3] || f.on[0x15] || f.on[0x16] || a.framesToRestore()) ++left;
+            if (f.swapped) ++wrong;
+        }
+        if (dark || left || wrong || quiet || over || stale || most >= 120)
+            printf("area test 2 cut off, kind %d event %d: %u dark, %u left, %u swapped, %u quiet, %u over, %u stale, %u waiting\n",
+                   kind, e, dark, left, wrong, quiet, over, stale, most);
+        CHECK(!dark && !left && !wrong && !quiet && !over && !stale && prep > 5 && most < 120);   // the queue has room for 128
+    }
 }
 
 // HUD settings > Area test:
-//   1: wide picture on frame 1 (15, 16)
-//   2: wide picture via frame 3 swap (20E 0001 0003, restored with 20E 0003 0001)
+//   1: wide picture on frame 1 (15, 16) on tx 0
+//   2: wide picture on frame 3 (PR 462 sequence: hide 01/02/03/0F/12/14/15/16, C05 on tx 3, 1 s wait, swap 16->15 & 01->03, show 01)
 //   3: read-only C04 scan of 01..3F + 82/02
-//   4: probe A (fmt 01, x=-80) and probe B (fmt 81, x=-80) on 15
 void areaTest() {
     hud::World w = up(); w.gear = 8;
     // test 1 (Frame 1) and test 2 (Frame 3): size known, no size answer, and picture refused
@@ -1035,7 +1100,7 @@ void areaTest() {
                 if (c.fkt == 0x20E && c.data.size() == 4 && c.data[1] == 0x03 && c.data[3] == 0x01) ++swapTo1;
                 if (c.fkt == 0xC05) {
                     ++pics;
-                    CHECK(c.op == hud::kOpStartResultAck && c.tx == 0);
+                    CHECK(c.op == hud::kOpStartResultAck && c.tx == (i == hud::kTestFrame3 ? 3u : 0u));
                     static const uint8_t head[] = {0, 0, 0, 0, 1, 1, 1, 1};
                     CHECK(c.data.size() > 10 && !memcmp(&c.data[2], head, sizeof head));
                     CHECK(std::vector<uint8_t>(c.data.begin() + 10, c.data.end()) == hud::packPicture(hud::testPicture(width, height, digit)));
@@ -1061,6 +1126,9 @@ void areaTest() {
                 } else {
                     CHECK(pics == 1 && swapTo3 == 1 && swapTo1 == 0);
                     CHECK(out.last(0x20E, 0x16) > out.last(0xC05, 0x15) && out.last(0x20E, 0x01) > out.last(0x20E, 0x16));
+                    CHECK(out.last(0x204, 0x01) > out.last(0x20E, 0x01) && out.v[out.last(0x204, 0x01)].data[2] == 1);
+                    CHECK(out.v[out.last(0x204, 0x02)].data[2] == 0 && out.v[out.last(0x204, 0x0F)].data[2] == 0);
+                    CHECK(out.v[out.last(0x204, 0x12)].data[2] == 0 && out.v[out.last(0x204, 0x14)].data[2] == 0);
                 }
             }
         }
@@ -1124,13 +1192,21 @@ void areaTest() {
         CHECK(log.has("too large for one") && !a.frameSwapped() && out.count(hud::kTerminal, 0x20E) == 0);
         CHECK(a.state() == hud::App::kDrawing);
     }
-    {   // a layout behind test 2 is not redrawn: it does not count as drawn, so its guard is not proven by it
+    {   // a layout under test 2's picture goes on, and counts as drawn but in the second frame 1 is off
         Lines log; Sent out; hud::Options o = drawing(); o.gear = 'D';
         hud::App a(o, out, log); long long t = 0;
         idle(a, t, 4000, 812, w, &out);
         CHECK(a.sportDrawn());
-        a.setTest(hud::kTestFrame3, true); idle(a, t, 9000, 812, w, &out);
-        CHECK(a.frameSwapped() && !a.sportDrawn() && !a.dialDrawn() && !a.gearDrawn());
+        a.setTest(hud::kTestFrame3, true);
+        while (t < 9000 && !a.framesToRestore()) idle(a, t, t + 20, 812, w, &out);
+        CHECK(!a.frameSwapped() && !a.sportDrawn());
+        idle(a, t, 9000, 812, w, &out);
+        CHECK(a.frameSwapped() && a.sportDrawn() && !a.dialDrawn() && !a.gearDrawn());
+        const size_t before = out.v.size();
+        idle(a, t, 13000, 5000, w, &out);
+        size_t shapes = 0;
+        for (size_t i = before; i < out.v.size(); ++i) if (out.v[i].fkt == 0x21D) ++shapes;
+        CHECK(shapes > 0 && a.frameSwapped());
         a.setTest(hud::kTestFrame3, false); idle(a, t, 14000, 812, w, &out);
         CHECK(!a.frameSwapped() && a.sportDrawn());
     }
@@ -1187,44 +1263,37 @@ void areaTest() {
         CHECK(log.has("82/00 area 15 is 286 x 150") && log.has("82/00 area 16 is 286 x 150"));
         CHECK(log.has("scan 01..3F: 2 sized (15 16), 20 zero") && log.has("41 refused, 0 silent; 82/02 refused (01)"));
     }
-    {   // test 4: probe A (fmt 01, x=-80) then probe B (fmt 81, x=-80, [W][H] header) on area 15
-        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0; size_t seen = 0;
-        size_t probeA = 0, probeB = 0;
-        for (; t < 20000; t += 20) {
-            if (t == 2000) a.setTest(hud::kTestProbe, true);
-            if (t == 18000) a.setTest(hud::kTestProbe, false);
-            if (t % 100 == 0) a.take(rpm(1500), t);
-            a.step(w, t);
-            for (; seen < out.v.size(); ++seen) {
-                const hud::Out& c = out.v[seen];
-                if (c.fkt == 0xC04) {
-                    hud::In m = answer(c); hud::put16(m.data, 286); hud::put16(m.data, 150);
-                    a.take(m, t + 5);
-                } else if (c.fkt == 0xC05) {
-                    const uint16_t ux = uint16_t((c.data[2] << 8) | c.data[3]);
-                    CHECK(ux == uint16_t(hud::kProbeX & 0xFFFF));
-                    if (c.data[6] == hud::kFormatRaw) {
-                        ++probeA;
-                        hud::In m = answer(c); m.data.push_back(c.data[9]); m.data.push_back(1);
-                        a.take(m, t + 5);
-                    } else if (c.data[6] == hud::kFormatHdr) {
-                        ++probeB;
-                        CHECK(c.data.size() > 14 && c.data[10] == 0 && c.data[11] == 32 && c.data[12] == 0 && c.data[13] == 32);
-                        hud::In m = answer(c, hud::kOpErrorAck); m.data.clear(); hud::put16(m.data, 0x0604);
-                        a.take(m, t + 5);
-                    } else CHECK(false);
-                } else a.take(answer(c), t + 5);
-            }
-        }
-        CHECK(probeA == 1 && probeB == 1);
-        CHECK(a.state() == hud::App::kDrawing && a.terminal().errors() == 0 && a.terminal().foreign() == 0);
-        CHECK(log.has("probe A (fmt 01, x=-80") && log.has("probe B (fmt 81, x=-80"));
-        CHECK(log.has("area test 4: the picture for area 15 refused, error 9: 06 04"));
-        CHECK(a.terminal().testAcks(hud::kTestProbe) >= 4 && a.terminal().testErrors(hud::kTestProbe) == 1);
-        CHECK(log.has("commands confirmed, 1 refused"));
-        CHECK(out.last(0x220, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x15)].data[2] == 0);
+    {   // test 2 unticked during its 1 s pre-swap wait: no swap is undone and frame 1 is restored
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        idle(a, t, 2000, 812, w, &out);
+        a.setTest(hud::kTestFrame3, true);
+        idle(a, t, 4000, 812, w, &out);   // C05 sent around 3700 ms, still inside 1 s pause
+        CHECK(out.last(0xC05, 0x15) >= 0 && out.count(hud::kTerminal, 0x20E) == 0 && !a.frameSwapped());
+        a.setTest(hud::kTestFrame3, false);
+        idle(a, t, 4500, 812, w, &out);
+        CHECK(out.count(hud::kTerminal, 0x20E) == 0 && !a.frameSwapped());
+        CHECK(out.v[out.last(0x204, 0x01)].data[2] == 1 && out.v[out.last(0x204, 0x15)].data[2] == 0);
     }
-    {   // all four ticked at once on a slow bus, then stop: queue stays bounded, no collision on 15/16
+    {   // test 2's picture shows: the rpm under it goes on, frame 3's own unit and bar stay hidden over a refresh
+        Lines log; Sent out; hud::App a(drawing(), out, log); long long t = 0;
+        a.setTest(hud::kTestFrame3, true); idle(a, t, 6000, 812, w, &out);
+        CHECK(a.frameSwapped());
+        const size_t before = out.v.size();
+        idle(a, t, 10000, 2500, w, &out);
+        size_t rpms = 0; bool own = false, over = false;
+        for (size_t i = before; i < out.v.size(); ++i) {
+            const hud::Out& c = out.v[i];
+            if (c.data.size() < 2) continue;
+            if (c.data[1] == hud::kF15.dist && c.fkt != 0x204) ++rpms;
+            if (c.fkt == 0x204 && c.data[2] && (c.data[1] == 0x0F || c.data[1] == 0x12 || c.data[1] == 0x14)) own = true;
+            if (c.fkt == 0x204 && c.data[2] && c.data[1] == 0x03) over = true;
+        }
+        CHECK(rpms >= 2 && !own && over);
+        a.setTest(hud::kTestFrame3, false); idle(a, t, 11000, 2500, w, &out);
+        CHECK(out.v[out.last(0x204, 0x14)].data[2] == 1 && out.v[out.last(0x204, 0x0F)].data[2] == 1);
+    }
+    cutFrameTest();
+    {   // all three ticked at once on a slow bus, then stop: queue stays bounded, no collision on 15/16
         Lines log; SlowSent out; hud::Options o = drawing(); o.gear = 'C';
         hud::App a(o, out, log); long long t = 0;
         for (int i = 0; i < hud::kTestCount; ++i) a.setTest(i, true);
@@ -1235,7 +1304,7 @@ void areaTest() {
         }
         hud::World stop = w; stop.stop = true;
         a.step(stop, t);
-        printf("four area tests: at most %u waiting\n", out.most);
+        printf("three area tests: at most %u waiting\n", out.most);
         CHECK(out.most < 100 && a.state() == hud::App::kStopped);
         CHECK(out.last(0x220, 0x15) > out.last(0xC05, 0x15) && out.v[out.last(0x204, 0x15)].data[2] == 0);
     }

@@ -43,10 +43,12 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 - **About**: version, credits and licences.
 - **Area test**: for a parked car, to test the wide picture surface (15, 16) and probe remaining HUDTerminal handles
   while the engine speed is shown. The first sends a coloured picture (yellow corners, three white 1s, five colour
-  blocks) into 15 and 16 on Frame 1. The second sends a picture (with 2s) into 15 using the Frame 3 swap
-  (`20E 0001 0003`, restored on untick). The third runs a read-only `C04` size scan across handles `01..3F` on `82/00`
-  plus `15` on `82/02`. The fourth probes area 15 with `x = -80` in format `01` (4s) and headered format `81`. The log
-  has the sizes, timings and refusals of each. Untick them before a route; a restart of iDrive unticks them too.
+  blocks) into 15 and 16 on Frame 1 (`tx = 0`). The second sends a picture (with 2s) into 15 on **`tx = 3`** using the
+  Frame 3 overlay sequence from nbt-aacp PR 462 (hides Frame 1, 2, 3 and Frame 3's own 0F/12/14, waits 1 s, swaps
+  `16 -> 15` and `01 -> 03`, and shows Frame 1 again underneath; undone on untick). The HUD is empty for that second, then
+  the engine speed goes on under the picture. The third runs a read-only `C04` size scan across handles `01..3F` on
+  `82/00` plus `15` on `82/02`. The log has the sizes, timings and refusals of each.
+  Untick them before a route; a restart of iDrive unticks them too.
 - **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
   listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
   three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left

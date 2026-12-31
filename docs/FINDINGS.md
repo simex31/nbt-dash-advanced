@@ -54,7 +54,9 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 
 For the colour HUD of a 6WA-full. "F15" is this project's test car, seen on 2026-12-30 with release 0.5.3 (the details are
 in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2015 F10 with the original NBT
-([nbt-aacp PR 462](https://github.com/valinet/nbt-aacp/pull/462), read on 2026-12-30). "HUD-Plus" is LeongKY's
+([nbt-aacp PR 462](https://github.com/valinet/nbt-aacp/pull/462), read on 2026-12-30 and updated from its finished
+`nbt_cluster.cpp` diff on 2026-12-31). "PR 387" is EimisM's Android Auto speed-limit PR
+([nbt-aacp PR 387](https://github.com/valinet/nbt-aacp/pull/387)). "HUD-Plus" is LeongKY's
 [field guide](https://github.com/LeongKY/HUD-Plus/blob/HEAD/docs/F15-Wide-HUD-Field-Guide.md) for an F15 with an NBT **Evo**.
 
 **Areas**
@@ -69,24 +71,26 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 | 08 and 09 answer 0 x 0 and show shapes in the arrow's place, on the right | CAR: F15 | not used: nothing gained over 04 and 05 |
 | Nothing drawn left of 0 in 04 and 05 is seen | CAR: F15 | gear B and the dial stand right of the rpm |
 | A rpm of four digits with its "rpm" covers about the first 40 of the 207 px of 04 and 05 | estimated from photos of the F15 | the dial begins at 48, gear B at 67: no room to grow to the left |
-| `C06` is refused, `215` is confirmed and moves nothing, a picture's start position is ignored | CAR: PR 462 | none of them is sent |
+| `C06` is refused, `215` is confirmed and moves nothing, a picture's `(x, y)` start position is ignored | CAR: PR 462 | none of them is sent (area test 4 removed) |
+| No `0x82` area that reaches left of the speed digits (BMW's native `SPEEDLIMIT_INFO` spot) has been found so far: the attempts to move a picture there failed. valinet's note in PR 387 about signs opposite that spot is about a 6WA-extended | CAR: PR 462, PR 387; no full scan yet | area test 3 scans `01..3F` on `82/00` and `15` on `82/02` to look for one on the F15 |
+| Unticking SLI in iDrive's HUD menu only hides BMW's icon and opens no area to draw in | CLAIM: no source or log noted | nothing relies on it |
 
 **Pictures (`C05`)**
 
 | Finding | Tag | What NBT HUD does |
 |---|---|---|
 | "Part 1 of 0" in the header shows nothing on a 6WA; it has to be part 1 of 1 | CAR: PR 462, HUD-Plus | sent so, tested |
-| Over about 6 KB on transmission type 0 the cluster answers error `0C`. nbt-aacp uses type 1 for more, BMW's junctions type 3 | CAR: nbt-aacp (6WB), HUD-Plus | the test picture is 3.4 KB, tested; none over 5.8 KB is sent |
-| 1.4 KB took 250 to 420 ms, 5.7 KB 830 ms on type 0; an NBT Evo took a new picture every 90 ms at best | CAR: nbt-aacp (6WB), HUD-Plus | area test 1 logs the time of each picture's answer |
+| Over about 6 KB on transmission type 0 the cluster answers error `0C`. nbt-aacp uses type 1 for 6WB bitmaps and type 3 (BMW's junction channel) for 6WA-full `0x15` pictures | CAR: nbt-aacp (6WB), PR 462, HUD-Plus | area test 1 uses type 0 (3.4 KB, under 5.8 KB); area test 2 uses type 3 |
+| 1.4 KB took 250 to 420 ms, 5.7 KB 830 ms on type 0; an NBT Evo took a new picture every 90 ms at best | CAR: nbt-aacp (6WB), HUD-Plus | area tests 1 and 2 log the time of each picture's answer |
 | A picture's error names no area | CAR: nbt-aacp | matched with the oldest picture that waits for its answer, tested |
-| HUD-Plus showed its picture with a swap of the frames 1 and 3 | CAR: HUD-Plus | not done: it may hide the texts. The next thing to try should area test 1 stay empty |
+| Frame 3 (`0x03`, `0x15`/`0x16`) lies *over* Frame 1 (`0x01`), transparent where `A = 0` except a black strip over BMW's bar (`0x13`), so Frame 1's texts and arrows stay visible beside the picture. Bringing Frame 3 up reliably needs both frames (`0x01`, `0x02`, `0x03`), `0x15`/`0x16`, and Frame 3's own `0x0F`, `0x12`, `0x14` hidden for ~1 s (`900 ms`), `C05` on `tx = 3`, then `20E 16 -> 15`, `20E 01 -> 03`, and `204 01 on`. Off and on within ~300 ms left Frame 3 dark. Once up, a new `C05` replaces the old picture directly (an all-clear picture removes it) | CAR: PR 462, HUD-Plus | area test 2 uses this exact sequence (with a 1 s non-blocking wait before swapping) and goes on with the rpm under the picture, tested |
 
 **Colours**
 
 | Finding | Tag | What NBT HUD does |
 |---|---|---|
 | With the headlights on the HUD turns nearly every shape colour orange, `04`, the one used here, too | CAR: PR 462 | shapes stay in `04` |
-| Of the 256 shape colours `07` stays white, `03` and `08` dark red, `09` and `0A` dark | CAR: PR 462 | for a red zone or the like, should one come |
+| Of the 256 shape colours `07` stays white, `03` and `08` stay dark red, `09` and `0A` stay dark/black, and `0D` is grey by day and dark red with headlights on | CAR: PR 462 | available for a night-stable redline (`03`), dark track (`09`), or white (`07`) in Sport |
 | A picture's red and white stayed red and white with the headlights on | CAR: PR 462 | area test 1 has five colours, to see it on the F15 |
 | In the cluster itself the numbers give other colours, and none stays white or red at night | CAR: PR 462 | nothing is drawn there |
 
@@ -97,7 +101,7 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 | An area switched off and straight on again can stay dark | CAR: PR 462 | a test ticked again waits 3 s, tested |
 | The HUD froze twice, still confirming everything, after areas were added to BMW's layers (`22B`). A restart of the head unit ended the first one | CAR: PR 462 | `22B` is never sent |
 | The F15's cluster takes shapes only with a confirmation (error 04 otherwise) | CAR: F15 | it changes over by itself, seen working |
-| nbt_cluster and NBT HUD each take the other's confirmed drawing for iDrive's navigation and keep away for 20 s | CODE | a phone's route is seen from its state file. PR 462's sign without a route ("Always") is not: open |
+| nbt_cluster and NBT HUD each take the other's confirmed drawing for iDrive's navigation and keep away for 20 s | CODE | a phone's route is seen from its state file. PR 462's `Always` mode (`decoder.speedlimit` = `always` + `/fs/ram3/nbt-aa-speedlimit`) sends only one `C05` per limit change, so it will not trip the 4-in-3 s detector: still open |
 | Pictures of others were not counted as drawing | CODE | `C05` counts, four drawings within 3 s as before, tested |
 
 **After the car's start**
@@ -140,7 +144,7 @@ Looked for with the navigation log on the F15, 2026-12-30, 15 minutes, nothing l
 2. Do the N57's DPF values and its regeneration state match ISTA?
 3. Does a BMW diesel answer the standard DPF PIDs 7A, 7C and 8B, the second sources?
 4. Is a USB stick mounted early enough for the kill file to work at boot?
-5. Does area test 1's picture show on the F15, how far left, in which colours, and does the rpm stay beside it?
+5. Does area test 2's Frame 3 picture (`tx = 3`, 1 s pause, Frame 1 restored) show on the F15, how far left, in which colours, and how fast does `C05` confirm? Does area test 3's scan find any other sized handles?
 6. Is the map's speed limit in `52/00` 243 or 27B, or in `CD/01`?
 7. Do the numbers 11 and 12 stand for the gears 7 and 8? No drive was fast enough yet.
 8. After a start, does the rpm come at about 25 s, and does P show without a shift?

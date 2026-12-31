@@ -3,6 +3,22 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.7.2 - 2026-12-31
+
+The HUD's area tests, for a parked car. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- Area test 2 shows its picture the way that worked in another BMW: the HUD is empty for a second, then the picture lies over
+  the engine speed, which goes on under it
+- Area test 2 clears up after itself when a route starts, somebody else draws or the link is lost in the middle of it, so
+  that the HUD does not stay dark
+- Area test 4, a picture further left, is gone: the cluster ignores where a picture is asked to start
+
+### Documentation
+
+- docs/FINDINGS.md: how the frame over the arrows is shown, and which colours stay the same with the headlights on
+
 ## 0.7.1 - 2026-12-31
 
 Fixes for Sport and for route starts. Tested on a PC and in the emulator, not tried in a car yet.
