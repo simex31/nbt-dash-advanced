@@ -116,6 +116,27 @@ class Both(unittest.TestCase):
         self.assertEqual(self.act("uninstall", self.hud_car), "removed")
         self.assertFalse(Path(self.hud.home).exists())
 
+    def test_update_from_before_the_clusters_were_asked(self):
+        home = Path(self.hud.home)
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())            # a fresh install knows nothing of this car
+        (home / "draw-attempt").write_text("1\n")                     # an older version that never proved itself
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())
+        (home / "draw-proven").write_text("1\n")                      # 0.7.3 had drawn here
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertTrue((home / "drawn-before").exists())
+        self.assertFalse((home / "draw-proven").exists())             # the new build proves itself all the same
+        self.act("install", self.hud_car, self.hud_build)             # and once more before the cluster answered
+        self.assertTrue((home / "drawn-before").exists())
+        (home / "drawn-before").unlink()                              # the service, once it knows the cluster
+        (home / "cluster").write_text("6wb\n")
+        (home / "draw-proven").write_text("1\n")
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())
+        self.act("uninstall", self.hud_car)
+        self.assertFalse(home.exists())
+
     def test_actions_of_the_other_app_are_refused(self):
         with self.assertRaises(nbtdash.Stop):
             self.act("hud-on", self.dash_car)

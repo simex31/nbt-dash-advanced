@@ -181,11 +181,12 @@ public:
            kWaitMs = 6000,        // on type 4 the F15 took 3.2 s to refuse area 17
            kStoredMs = 1500,      // so long the cluster may take before the type of the last start has to do
            kRounds = 8,           // both addresses asked for the list, with growing pauses: about 2 minutes
+           kOddLists = 3,         // the same unknown list so often: it is not a cluster that was not ready
            kTries17 = 6, kTriesHud = 3, kTriesSize = 2, kTries15 = 5, kTriesState = 3 };
 
     Recogniser() : stored_(), haveStored_(false), proven_(false), kept_(false), phase_(kIdle), known_(false), gaveUp_(false),
                    type_(kClusterUnknown), list_(0), slow_(false), fast_(false), wide_(false), ownW_(0), ownH_(0), planeW_(0),
-                   planeH_(0), pair_(false), startedMs_(-1), nextMs_(0), askedMs_(-1), next15Ms_(0), open_(false), round_(0),
+                   planeH_(0), pair_(false), startedMs_(-1), nextMs_(0), askedMs_(-1), next15Ms_(0), open_(false), round_(0), odd_(0),
                    second_(false), silent_(0), refusedAck_(0), refusedError_(0), tries15_(0), wide15Done_(true),
                    stateWanted_(false), stateTried_(false), gets4_(false), probed_(false), stateTries_(0) {}
 
@@ -199,7 +200,7 @@ public:
     void begin() {
         if (known_) { stored_ = cluster(); haveStored_ = true; kept_ = true; } else kept_ = false;
         phase_ = kList; known_ = gaveUp_ = false; list_ = 0; startedMs_ = -1; nextMs_ = 0; open_ = false;
-        round_ = 0; second_ = false; silent_ = refusedAck_ = refusedError_ = 0; tries15_ = 0; wide15Done_ = true;
+        round_ = odd_ = 0; second_ = false; silent_ = refusedAck_ = refusedError_ = 0; tries15_ = 0; wide15Done_ = true;
         stateWanted_ = stateTried_ = probed_ = false; stateTries_ = 0; next15Ms_ = 0;
     }
     bool looked() const { return startedMs_ >= 0; }       // a question went out since begin()
@@ -226,6 +227,9 @@ public:
     bool planeSize(int& w, int& h) const { if (!planeW_) return false; w = planeW_; h = planeH_; return true; }
     bool planePair() const { return pair_; }              // areas 1F and 20 are the same size
     bool fastWorks() const { return fast_; }              // it carried out or judged a command on type 0
+
+    bool slow() const { return slow_; }
+    void setFast() { slow_ = false; }
 
     // the 6WA-full's own fields are refused and the 6WA-extended's are tried (App::otherFields)
     void setOther() { type_ = k6waFullOther; known_ = wide15Done_ = true; }
@@ -372,8 +376,11 @@ private:
             return;
         }
         if (m.op != kOpStatus) return;
+        const unsigned start = listStart(m.data);
+        const bool odd = start != 0xC00 && start != 0xC01 && start != 0xC03;
+        if (odd && !open_) return;                           // the same answer for another receiver
         open_ = false; nextMs_ = now;
-        list_ = listStart(m.data);
+        if (!odd) list_ = start;
         std::string bytes = "cluster's function list from ";
         char b[16];
         snprintf(b, sizeof b, "%04X:", m.src); bytes += b;
@@ -386,9 +393,13 @@ private:
         else if (list_ == 0xC03) decide(k6waExtendedNoHud, log, "the list ends in C03");
         else if (list_ == 0xC01) go(kSize17);
         else {
-            list_ = 1;                                       // a cluster nobody has described: nothing fits it
-            gaveUp_ = true; phase_ = kIdle;
-            log.line("cluster not recognised: its function list has an unknown end");
+            // empty, cut or unknown: no answer yet. Three times the same unknown one is a cluster nobody has described: nothing is
+            // tried on it, unless an earlier start knew it
+            odd_ = !m.data.empty() && m.data == oddList_ ? odd_ + 1 : 1;
+            oddList_ = m.data;
+            if (!haveStored_ && !m.data.empty()) list_ = 1;  // not even for now
+            if (odd_ < int(kOddLists)) { silence(now, true, log); return; }
+            giveUp(log, "its function list has an unknown end");
         }
     }
     // no answer to the question that was open
@@ -451,7 +462,8 @@ private:
     long long startedMs_, nextMs_, askedMs_, next15Ms_;
     bool open_;                              // asked_ waits for its answer
     Out asked_;
-    int round_;
+    int round_, odd_;
+    std::vector<uint8_t> oddList_;           // the last list that made no sense, and how often it came
     bool second_;                            // this round asks the second address
     int silent_, refusedAck_, refusedError_; // in this phase
     int tries15_;

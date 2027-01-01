@@ -72,8 +72,10 @@ public:
     unsigned asked15, asked17;
     bool slowBus;                  // one command every 20 ms, as main.cpp's sender; the others wait and can be given up
     unsigned most;                 // so many waited at once
+    bool twice;                    // every answer also reaches a second receiver, as nbt_cluster's log of an F31 shows
+    int badLists;                  // so many function lists come empty, -1: every one unknown
 
-    explicit Car(const Kombi& k) : kombi(k), now(0), rpm(810), asked15(0), asked17(0), slowBus(false), most(0), seen_(0) { world.linkUp = true; }
+    explicit Car(const Kombi& k) : kombi(k), now(0), rpm(810), asked15(0), asked17(0), slowBus(false), most(0), twice(false), badLists(0), seen_(0) { world.linkUp = true; }
     void send(const hud::Out& m) { sent.push_back(m); sentAt.push_back(now); }
     unsigned waiting() { return slowBus ? unsigned(sent.size() - seen_) : 0; }
     unsigned drop() { const unsigned n = waiting(); sent.resize(sent.size() - n); sentAt.resize(sent.size()); return n; }
@@ -89,6 +91,7 @@ public:
                 const hud::In m = due_[i].m;
                 due_.erase(due_.begin() + i);
                 app.take(m, now);
+                if (twice) { hud::In copy = m; copy.dst = 0x202B; app.take(copy, now + 3); }
             }
         }
     }
@@ -166,6 +169,8 @@ private:
         if (c.dst != kombi.address) { if (kombi.otherAnswers && c.dst == 0x0101) error(c, hud::kOpError, hud::kNoSuchBlock); return; }
         if (c.fkt == hud::kFunctionList) {
             std::vector<uint8_t> b;
+            if (badLists > 0) { --badLists; reply(c, hud::kOpStatus, b); return; }
+            if (badLists < 0) { static const uint8_t odd[] = {0x00, 0x32, 0x00, 0x20, 0x30, 0x00}; reply(c, hud::kOpStatus, std::vector<uint8_t>(odd, odd + 6)); return; }
             // 0 to 003, 200 to 203, and the last range: to C07 when it begins at C00, else to C0A
             const unsigned v[] = {0x003, 0x200, 0x203, kombi.start, kombi.start == 0xC00 ? 0xC07u : 0xC0Au, 0};
             for (int i = 0; i < 6; i += 2) { b.push_back(uint8_t(v[i] >> 4)); b.push_back(uint8_t(v[i] << 4 | v[i + 1] >> 8)); b.push_back(uint8_t(v[i + 1])); }

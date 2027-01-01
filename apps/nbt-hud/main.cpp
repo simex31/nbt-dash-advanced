@@ -462,11 +462,11 @@ int main(int argc, char** argv) {
     if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); app.setSportGuard(&sportGuard); }
     // which cluster this is: the last start's answer, and a fresh one before anything is drawn. A run by hand writes nothing
     hud::DrawGuard* const guards[] = {&guard, &gearGuard, &dialGuard, &sportGuard};
-    hud::ClusterFile clusterFile(NBTHUD_HOME, NBTHUD_CLUSTER, NBTHUD_CLUSTER ".tmp", guards, 4);
+    hud::ClusterFile clusterFile(NBTHUD_HOME, NBTHUD_CLUSTER, NBTHUD_CLUSTER ".tmp", guards, 4, NBTHUD_DRAWN_BEFORE);
     const hud::Cluster stored = hud::ClusterFile::load(NBTHUD_CLUSTER);
     snprintf(line, sizeof line, "cluster at the last start: %s%s", stored.type ? hud::clusterKey(stored.type) : "not known", stored.slow ? ", on type 4" : "");
     log.line(line);
-    app.recognise(stored, service && guard.proven(), service ? &clusterFile : 0);
+    app.recognise(stored, service && (guard.proven() || exists(NBTHUD_DRAWN_BEFORE)), service ? &clusterFile : 0);
     const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
     long long lastFiles = -1, lastGear = -1, lastLever = -1, lastAsk = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
     most::LinkState shownLink = most::kDetached;

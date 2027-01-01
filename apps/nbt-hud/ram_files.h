@@ -9,6 +9,9 @@
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
 #define NBTHUD_LEVER NBTHUD_HOME "/lever"        // D, S or M with the gear (HUD settings > Config), off without the file
 #define NBTHUD_CLUSTER NBTHUD_HOME "/cluster"    // the cluster as last recognised (cluster.hpp), written by the service
+// left by the installer in place of an older version's draw-proven: this car was drawn on as a 6WA-full before clusters were
+// asked. It proves nothing to the draw guard; it goes once the cluster is known
+#define NBTHUD_DRAWN_BEFORE NBTHUD_HOME "/drawn-before"
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
 // the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
 #define NBTHUD_DRAW_ATTEMPT NBTHUD_HOME "/draw-attempt"

@@ -100,10 +100,100 @@ void ownerStateWord() {
         car.drive(a, 15000);
         CHECK(a.state() == hud::App::kDrawing && a.hudSeen() == (kind == 0 ? hud::kHudOff : kind == 1 ? hud::kHudNotSaid : hud::kHudOn));
         for (size_t i = 0; i < car.sent.size(); ++i) CHECK(car.sent[i].tx == 0);      // FFFF: it works on type 0, so it stays there
-        // told by itself, or seen on before: then off is off
+        // told by itself after it was seen on: then off is off
         a.take(car.state(0x1C79), car.now); car.drive(a, 500);
-        CHECK(a.code() == hud::kCodeHudOff && a.hudSeen() == hud::kHudOff);
+        CHECK((a.code() == hud::kCodeHudOff) == (kind == 2) && a.hudSeen() == hud::kHudOff);
         a.take(car.state(0x5C79), car.now); car.drive(a, 500);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+}
+
+// no answer to a question of anybody's may leave the owner's HUD dark: heard once or by two receivers, at the first start or
+// after the ignition was off, ours or nbt_cluster's. Only what the cluster tells by itself after an "on" does, as in 0.7.3
+void askedWordNeverStops() {
+    const hud::Cluster own(hud::k6waFull, false, true);
+    for (int kind = 0; kind < 8; ++kind) {
+        Lines log; Kombi k = ownF15(); k.state = kind & 4 ? 0x5C79 : 0x1C79;
+        Car car(k); car.twice = kind & 1; hud::App a(on('D'), car, log);
+        a.recognise(kind & 2 ? own : kNone, (kind & 2) != 0, 0);
+        car.drive(a, 30000);
+        CHECK(a.state() == hud::App::kDrawing && a.hudSeen() == (kind & 4 ? hud::kHudOn : hud::kHudOff));
+        for (int way = 0; way < 3; ++way) {         // the ignition off, the link gone, iDrive restarted: "off" is the first answer after it
+            car.kombi.state = 0x5C79; a.take(car.state(0x5C79), car.now); car.drive(a, 500);
+            if (way == 0) car.rpm = 0; else if (way == 1) car.world.linkUp = false; else car.world.hmiDown = true;
+            car.drive(a, 60000);
+            car.kombi.state = 0x1C79; car.rpm = 810; car.world.linkUp = true; car.world.hmiDown = false;
+            car.drive(a, 3000); car.kombi.state = 0x5C79; car.drive(a, 120000);
+            CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeDrawing);
+        }
+        // told by itself after an "on": off, and on again
+        a.take(car.state(0x5C79), car.now); car.drive(a, 500);
+        car.kombi.state = -1; a.take(car.state(0x1C79), car.now); car.drive(a, 500);
+        CHECK(a.code() == hud::kCodeHudOff);
+        a.take(car.state(0x5C79), car.now); car.drive(a, 500);
+        CHECK(a.state() == hud::App::kDrawing);
+        // off although it is not: once a minute it is asked, and an "on" ends it
+        a.take(car.state(0x1C79), car.now); car.drive(a, 500);
+        CHECK(a.code() == hud::kCodeHudOff);
+        car.kombi.state = 0x5C79; car.drive(a, 62000);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+    {   // nbt_cluster asked, before anything said "on"
+        Lines log; Car car(ownF15()); hud::App a(on(), car, log); a.recognise(own, true, 0);
+        car.drive(a, 60000);
+        a.take(car.state(0x1C79), car.now); car.drive(a, 120000);
+        CHECK(a.state() == hud::App::kDrawing && a.hudSeen() == hud::kHudOff);
+    }
+}
+
+// a list that is empty, cut or unknown is no answer: asked again; the stored type is used meanwhile, and stays when it never clears
+void oddLists() {
+    for (int kind = 0; kind < 6; ++kind) {
+        Lines log; Car car(ownF15()); Kept kept; car.badLists = kind < 3 ? 1 + kind : -1; car.twice = kind & 1;
+        const bool stored = kind != 2 && kind != 5;
+        hud::App a(on(), car, log); a.recognise(stored ? hud::Cluster(hud::k6waFull) : kNone, false, &kept);
+        car.drive(a, 2000);
+        if (stored) CHECK(a.state() == hud::App::kDrawing);
+        car.drive(a, 60000);
+        CHECK((a.state() == hud::App::kDrawing) == (kind != 5) && a.recogniser().known() == (kind < 3));
+        if (kind >= 3) CHECK(car.count(hud::kFunctionList) == 3 && a.recogniser().gaveUp());
+        if (kind == 5) CHECK(a.code() == hud::kCodeNoCluster && car.commands() == 0);
+    }
+}
+
+// FFFF for a state word alone moves no cluster that is known to take type 0; error 41 does
+void noStateWordAlone() {
+    Kept kept; kept.c = hud::Cluster(hud::k6waFull, false, true);
+    for (int start = 0; start < 4; ++start) {
+        Lines log; Kombi k = ownF15(); k.state = 0xFFFF; k.ms0 = 220; Car car(k); car.slowBus = true; car.twice = start & 1;
+        hud::App a(on(), car, log); a.recognise(kept.c, true, &kept);
+        car.drive(a, 60000);
+        CHECK(!a.cluster().slow && a.state() == hud::App::kDrawing);
+        for (size_t i = 0; i < car.sent.size(); ++i) CHECK(car.sent[i].tx == 0);
+    }
+    CHECK(kept.writes == 0 && kept.resets == 0);
+    Lines log; Kombi k = ownF15(); k.noType0 = true; Car car(k); hud::App a(on(), car, log); a.recognise(kept.c, true, &kept);
+    car.drive(a, 30000);
+    CHECK(a.cluster().slow && a.state() == hud::App::kDrawing);
+}
+
+// BMW's navigation begins to draw: BMW's bar is back on every cluster, and nothing of ours stands beside its arrow
+void handsOver() {
+    const Kombi all[] = {ownF15(), extended(true), china(), wb(true)};
+    for (int n = 0; n < 4; ++n) for (const char* d = "BCD"; *d; ++d) for (int odd = 0; odd < 2; ++odd) {
+        Lines log; Car car(all[n]); hud::App a(on(*d), car, log); a.recognise(kNone, false, 0);
+        car.world.gear = 8; car.drive(a, 40000);
+        if (odd) { car.world.gear = 7; car.drive(a, 1500); }           // the other one of a 6WB's two areas
+        const hud::Layout& l = hud::layoutOf(a.cluster().type);
+        CHECK(car.shown(l.bar) == (*d == 'B'));
+        const bool second = n == 3 && car.shown(0x20);
+        const size_t before = car.sent.size();
+        for (int i = 0; i < 6; ++i) a.take(car.foreign(0x21D, l.drawA, l.inst), car.now);
+        car.drive(a, 3000);
+        CHECK(a.code() == hud::kCodeOthers && car.shown(l.bar));
+        for (size_t i = before; i < car.sent.size(); ++i) CHECK(car.sent[i].data[1] == l.bar || (second && car.sent[i].data[1] == 0x20));
+        if (n == 3) CHECK(!car.shown(0x20) && (!second || car.last(0x220, 0x20) > &car.sent[before - 1]));
+        car.drive(a, 22000);
         CHECK(a.state() == hud::App::kDrawing);
     }
 }
@@ -251,7 +341,7 @@ void kinds() {
         Kombi k = extended(true); k.start = 0xC02;
         Lines log; Car car(k); hud::App a(on(), car, log); a.recognise(kNone, true, 0);
         car.drive(a, 20000);
-        CHECK(car.commands() == 0 && a.code() == hud::kCodeNoCluster && log.has("unknown end") && log.has("cluster's function list from 0101: 00"));
+        CHECK(car.commands() == 0 && a.code() == hud::kCodeNoCluster && car.count(hud::kFunctionList) == 3 && log.has("unknown") && log.has("cluster's function list from 0101: 00"));
     }
     {   // another type than at the last start: never drawn with the old one's fields, its proofs go
         Lines log; Car car(ownF15()); Kept kept; hud::App a(on(), car, log); a.recognise(hud::Cluster(hud::k6wb), true, &kept);
@@ -375,11 +465,12 @@ void drawsOnAll() {
             }
         }
         CHECK(!out && (guided ? guidances >= 1 : guidances == 0));
-        // BMW's navigation draws on our terminal: away at once, nothing sent, its fields left alone; 20 s later again
+        // BMW's navigation draws on our terminal: away at once, its fields left alone but for the bar we had hidden; 20 s later again
         size_t quiet = car.sent.size();
+        const int moved = all[n].type == hud::k6wb && car.shown(0x20);      // what stands in 20 goes, 1F is BMW's now
         for (int i = 0; i < 4; ++i) a.take(car.foreign(i == 3 ? 0x20E : 0x21D, l.drawA, l.inst), car.now);
         car.drive(a, 15000);
-        CHECK(a.code() == hud::kCodeOthers && car.sent.size() == quiet);
+        CHECK(a.code() == hud::kCodeOthers && car.sent.size() == quiet + (design > 2) + 2 * moved);
         car.drive(a, 8000);
         CHECK(a.state() == hud::App::kDrawing);
         // the phone's route, and nobody draws: hidden after 3 s, the guidance given back
@@ -541,6 +632,25 @@ void onFlash() {
     CHECK(hud::ClusterFile::load(file.c_str()).wide);
     CHECK(store.save(hud::Cluster(hud::k6wb), true) && !guard.proven() && !guard.armed() && access(n[3].c_str(), F_OK) != 0);
     CHECK(hud::ClusterFile::load(file.c_str()).type == hud::k6wb);
+    {   // updated from a version that did not ask: a silent cluster is drawn on as before, the mark goes with the first answer, and
+        // what was drawn blindly on another type is not trusted there
+        const std::string before = d + "/drawn-before";
+        for (int kind = 0; kind < 2; ++kind) {
+            CHECK(page_guard::mark(dir, before.c_str(), tmp.c_str())); unlink(file.c_str());
+            hud::DrawGuard fresh(p); hud::DrawGuard* const all[] = {&fresh};
+            CHECK(fresh.start() == hud::DrawGuard::kFresh && !fresh.proven());
+            hud::ClusterFile updated(dir, file.c_str(), tmp.c_str(), all, 1, before.c_str());
+            Lines log; Kombi k = kind ? wb(false) : ownF15(); k.silentUntil = 60000; Car car(k); hud::App a(on(), car, log); a.setGuard(&fresh);
+            a.recognise(hud::ClusterFile::load(file.c_str()), access(before.c_str(), F_OK) == 0, &updated);
+            car.drive(a, 50000);
+            CHECK(a.state() == hud::App::kDrawing && fresh.armed() && access(before.c_str(), F_OK) == 0);     // guarded as any new build
+            car.drive(a, 70000);
+            CHECK(access(before.c_str(), F_OK) != 0 && (a.state() == hud::App::kDrawing) == !kind);
+            CHECK(hud::ClusterFile::load(file.c_str()).type == (kind ? hud::k6wbNoHud : hud::k6waFull));
+            unlink(n[1].c_str());
+        }
+        CHECK(store.save(hud::Cluster(hud::k6wb), true));
+    }
     // it proves itself again on the new one
     CHECK(guard.open() && access(n[1].c_str(), F_OK) == 0);
     bool proved = false;
@@ -559,6 +669,10 @@ int main() {
     storedLines();
     ownerF15();
     ownerStateWord();
+    askedWordNeverStops();
+    oddLists();
+    noStateWordAlone();
+    handsOver();
     area15Later();
     lateAndSilent();
     elsewhere();

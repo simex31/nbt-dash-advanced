@@ -262,7 +262,7 @@ public:
            kStartMatchMs = 500 };   // a bar sent as a Start gets no answer: a later one is somebody else's (answers take 223 ms)
 
     Terminal() : kombi_(kKombiUsual), kombiSure_(false), inst_(0), slow_(false), starts_(true), trusted_(false), notNow_(false), noStateWord_(false), taken_(0),
-                 navW_(0), navH_(0), sizeNewer_(false), moves_(0), stateAskedMs_(-1), hudPower_(-1), hudSaid_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
+                 navW_(0), navH_(0), sizeNewer_(false), moves_(0), stateUntil_(-1), hudPower_(-1), hudSaid_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
@@ -294,8 +294,8 @@ public:
         drewMs_ = drewBeforeMs_ = -1;
         hudPower_ = -1; hudState_ = 0x10000; hudSaid_ = -1;
     }
-    // the state word was asked for: an answer comes within 6 s
-    void stateAsked(long long now) { stateAskedMs_ = now; }
+    // the state word was asked for
+    void stateAsked(long long now) { stateUntil_ = now + kStateAnswerMs; }
 
     void sent(const Out& m, long long now, int test = -1) {
         ++sent_;
@@ -353,21 +353,21 @@ public:
         // switched on in iDrive
         if (m.fkt == kStateWord && m.op == kOpStatus && m.data.size() >= 2) {
             const unsigned v = (unsigned(m.data[0]) << 8) | m.data[1];
-            const bool asked = stateAskedMs_ >= 0 && now - stateAskedMs_ < kStateAnswerMs;
-            stateAskedMs_ = -1;
+            // ours: until an answer comes, and for a second after the first, as it comes once for every receiver
+            const bool asked = now < stateUntil_;
+            if (asked && now + kCopyMs < stateUntil_) stateUntil_ = now + kCopyMs;
             if (v == 0xFFFFu) { noStateWord_ = true; return; }   // none: such a cluster may want another transmission type
-            const int on = (v & kHudOnBit) ? 1 : 0;
-            if (v == hudState_ && (hudPower_ == on || asked)) return;
-            if (hudPower_ == 0 && on) forgetRefusals();          // what it refused while it was off says nothing
+            const int on = (v & kHudOnBit) ? 1 : 0, was = hudPower_;
+            // What a 6WA-full answers to this question is not known, so no answer to it empties a HUD that works. Its "off" counts
+            // when the cluster tells it by itself and the bit was seen set before; an "on" always does
+            if (trusted_ || on || (!asked && hudPower_ == 1)) hudPower_ = on;
+            if (v == hudState_ && was == hudPower_) return;
+            if (was == 0 && on) forgetRefusals();                // what it refused while it was off says nothing
             if ((v ^ hudState_) & kPlaceBits) { sizeNewer_ = false; ++moves_; }
             hudState_ = v; hudSaid_ = on;
-            // Nobody has read the answer of a 6WA-full to this question yet. An "off" counts there once the bit was seen set,
-            // or when the cluster tells it by itself: a word that means something else must not empty a HUD that works
-            const bool unsure = asked && !trusted_ && !on && hudPower_ < 0;
-            if (!unsure) hudPower_ = on;
             char line[96];
             snprintf(line, sizeof line, "HUD state C01 = %04X: HUD %s%s", v, on ? "on" : "off",
-                     unsure ? " (not seen on before, drawn all the same)" : "");
+                     !on && hudPower_ != 0 ? " (drawn all the same)" : "");
             log.line(line);
             return;
         }
@@ -600,7 +600,7 @@ private:
         }
         return false;
     }
-    enum { kNoSuchOp = 0x04, kAreas = 64, kStateAnswerMs = 6000, kPlaceBits = 0x4005 };
+    enum { kNoSuchOp = 0x04, kAreas = 64, kStateAnswerMs = 10000, kCopyMs = 1000, kPlaceBits = 0x4005 };
     static bool isShape(uint16_t fkt) { return fkt == 0x21D || fkt == 0x20E; }
     bool startedLately(uint16_t fkt, long long now) const {
         for (unsigned i = 0; i < kPend; ++i)
@@ -656,7 +656,7 @@ private:
     int navW_, navH_;                    // the navigation's drawing area, 0 not told
     bool sizeNewer_;                     // ... after the state word last changed
     unsigned moves_;
-    long long stateAskedMs_;             // -1: not asked, or answered
+    long long stateUntil_;               // a state word up to then may be the answer to our question
     int hudPower_;                       // C01 bit 0x4000: -1 unknown, 0 off, 1 on
     int hudSaid_;                        // the same, also where it is not taken for sure
     unsigned hudState_;                  // last C01 state word heard from the cluster
@@ -987,8 +987,8 @@ public:
         else if (term_.hudOff()) {                               // after those two: their fields are not hidden
             why = "HUD is switched off";
             if (stateMs_ < 0) stateMs_ = now;
-            const bool due = term_.moves() != moves_ || now - stateMs_ >= kStateAgainMs;
-            askState = recognises_ && cluster_.type != k6waFull && rec_.known() && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
+            const bool due = (cluster_.guidanceMoves() && term_.moves() != moves_) || now - stateMs_ >= kStateAgainMs;
+            askState = recognises_ && rec_.known() && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
             if (askState && due) { moves_ = term_.moves(); stateMs_ = now; rec_.wantState(); }
         }
         else if (feed_.rpmMs() < 0) why = "no rpm heard yet";
@@ -1092,13 +1092,15 @@ private:
     }
     // one question to the cluster when one is due, and what its answers change. 0: its HUD is there to be drawn into
     const char* askCluster(long long now) {
+        // error 41 may also be said once in between: never where a command on type 0 was carried out
+        if (!cluster_.slow && term_.acks() && rec_.slow()) rec_.setFast();
         Out q;
         if (rec_.step(now, term_.kombi(), term_.kombiSure(), q, log_)) {
             if (q.fkt == kStateWord) term_.stateAsked(now);
             sink_.send(q);
         }
         // only where no command on type 0 was ever carried out: a cluster that works is not moved to another type
-        if (!cluster_.slow && !term_.acks() && (term_.notNow() || (term_.noStateWord() && !rec_.fastWorks()))) {
+        if (!cluster_.slow && !term_.acks() && (term_.notNow() || (term_.noStateWord() && !rec_.fastWorks() && !knownFast()))) {
             log_.line(term_.notNow() ? "the cluster refuses our commands on transmission type 0 (error 41): on type 4 from here on"
                                      : "the cluster has no state word (FFFF): on transmission type 4 from here on");
             rec_.setSlow();
@@ -1151,6 +1153,8 @@ private:
     }
     // the type on flash, only when it is another one than there. Another kind is written before it is drawn: its proofs must
     // not be taken for this one's after a restart
+    // a cluster that an earlier start found to take type 0: the missing state word alone says nothing against it, only error 41 does
+    bool knownFast() const { return stored_.type != kClusterUnknown && !stored_.slow; }
     bool keep(const Cluster& c) {
         const bool other = !c.sameAs(stored_.type == kClusterUnknown ? Cluster(k6waFull) : stored_);
         if (!other && !(rec_.settled() && (stored_.type == kClusterUnknown || (c.wide && !stored_.wide)))) return true;
@@ -1661,8 +1665,12 @@ private:
         if (guidanceOn_) log_.line("route guidance active stays: someone else draws");
         guidanceOn_ = false; shown_ = false; routeText_ = false; drawn_ = 0; redraw_ = false;
         eraseTests(now, false);
-        if (cluster_.type == k6waFull) hideBar(false, now);   // the others' navigation shows its bar itself
-        barHidden_ = false;                         // their bar, which we had hidden for the dial; draws nothing
+        // a 6WB: what stands in 20 would stay beside their arrow in 1F. If 1F is the one seen, it is theirs already
+        if (cluster_.type == k6wb && planeShown_ == l_->drawB) {
+            send(visible(term_.kombi(), l_->drawB, false), now); send(clear(term_.kombi(), l_->drawB), now);
+        }
+        planeShown_ = 0;
+        hideBar(false, now);                        // their bar, which we had hidden for the dial; draws nothing
         log_.line("HUD fields left to who draws now");
     }
     // as nbt_cluster's hide6wa: texts emptied, our fields hidden, the container last

@@ -12,8 +12,9 @@ namespace hud {
 
 class ClusterFile : public ClusterStore {
 public:
-    ClusterFile(const char* directory, const char* path, const char* temporary, DrawGuard* const* guards, unsigned count)
-        : directory_(directory), path_(path), temporary_(temporary), guards_(guards), count_(count) {}
+    // before: a mark that says "taken for a 6WA-full so far", needless once the type is written
+    ClusterFile(const char* directory, const char* path, const char* temporary, DrawGuard* const* guards, unsigned count, const char* before = 0)
+        : directory_(directory), path_(path), temporary_(temporary), before_(before), guards_(guards), count_(count) {}
 
     static Cluster load(const char* path) {
         FILE* f = fopen(path, "r");
@@ -26,11 +27,13 @@ public:
 
     bool save(const Cluster& c, bool other) {
         for (unsigned i = 0; other && i < count_; ++i) if (!guards_[i]->reset()) return false;
-        return page_guard::write_file(directory_, path_, temporary_, clusterLine(c).c_str());
+        if (!page_guard::write_file(directory_, path_, temporary_, clusterLine(c).c_str())) return false;
+        if (before_ && unlink(before_) == 0) page_guard::sync_directory(directory_);
+        return true;
     }
 
 private:
-    const char *directory_, *path_, *temporary_;
+    const char *directory_, *path_, *temporary_, *before_;
     DrawGuard* const* guards_;
     unsigned count_;
 };
