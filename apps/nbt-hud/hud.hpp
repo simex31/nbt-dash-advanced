@@ -29,44 +29,13 @@
 #include "apps/nbt-hud/codes.hpp"
 #include "apps/nbt-hud/dial.hpp"
 #include "apps/nbt-hud/draw_guard.hpp"
+#include "apps/nbt-hud/cluster.hpp"
 #include "apps/nbt-hud/gear.hpp"
+#include "apps/nbt-hud/messages.hpp"
 #include "apps/nbt-hud/picture.hpp"
 #include "apps/nbt-hud/sport.hpp"
 
 namespace hud {
-
-// ---- messages ------------------------------------------------------------------------------------------------------
-
-struct In {                       // a message heard on MOST (a copy: the DSI buffer is gone after the callback)
-    uint16_t src, dst;
-    uint8_t fblock, inst;
-    uint16_t fkt;
-    uint8_t op;
-    std::vector<uint8_t> data;
-};
-
-struct Out {                      // a message to send (platform/most-dsi/most/msg.hpp Msg, without the client's fields)
-    uint16_t dst;
-    uint8_t fblock, inst;
-    uint16_t fkt;
-    uint8_t op;
-    uint32_t tx, varTag;
-    std::vector<uint8_t> data;
-};
-
-class Sink {                      // where Out goes: the MOST client in the car, a list in the tests
-public:
-    virtual ~Sink() {}
-    virtual void send(const Out& m) = 0;
-    virtual unsigned waiting() { return 0; }   // commands not sent yet: the dial is not drawn on top of them
-    virtual unsigned drop() { return 0; }                     // what waits is given up (App::cutRedraw): how many
-};
-
-class Log {
-public:
-    virtual ~Log() {}
-    virtual void line(const char* text) = 0;
-};
 
 // what the app needs to know about the head unit, read every step (files in the car, plain flags in the tests)
 struct World {
@@ -80,12 +49,6 @@ struct World {
     bool settling;        // just switched on: listening first, whether somebody else draws, before anything is sent
     World() : linkUp(false), navActive(false), hmiDown(false), gear(0), driveMode(0), stop(false), listening(true), settling(false) {}
 };
-
-const uint8_t kVehicle = 0x05, kTerminal = 0x82, kNavStd = 0x52;
-const uint16_t kEngineSpeed2 = 0x0CD0;
-const uint16_t kKombiUsual = 0x0101;
-enum { kOpSet = 0x0, kOpStart = 0x0, kOpGet = 0x1, kOpStartResultAck = 0x6, kOpErrorAck = 0x9, kOpStatus = 0xC, kOpResultAck = 0xD,
-       kOpError = 0xF };
 
 // EngineSpeed2: [hi][lo], quarter rpm; FFFF is "not known". Anything over 10000 rpm is taken for a misreading.
 inline bool decodeRpm(const uint8_t* d, size_t n, int& rpm) {
@@ -287,7 +250,7 @@ private:
 // the iDrive navigation or nbt_cluster draws: we keep away for 20 s after the last such burst.
 class Terminal {
 public:
-    enum { kPend = 128, kMatchMs = 8000, kBurstMs = 3000, kBurstCount = 4, kYieldMs = 20000, kRefuseAfter = 5,
+    enum { kPend = 128, kMatchMs = 8000, kSlowMatchMs = 15000, kBurstMs = 3000, kBurstCount = 4, kYieldMs = 20000, kRefuseAfter = 5,
            kBars = 2 * kBurstCount - 1,
            kStartLateMs = 2000,     // on a cluster that answers a Start all the same: a drawn gear waits in the send queue
            kConfirms = 3,           // so many answers to bars sent as a Start show that it does
@@ -295,13 +258,15 @@ public:
                                     // later one is somebody else's. The dial is drawn so often that ours would hide them
            kStartMatchMs = 500 };   // a bar sent as a Start gets no answer: a later one is somebody else's (answers take 223 ms)
 
-    Terminal() : kombi_(kKombiUsual), kombiSure_(false), hudPower_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
+    Terminal() : kombi_(kKombiUsual), kombiSure_(false), inst_(0), slow_(false), starts_(true), trusted_(false), notNow_(false), noStateWord_(false), taken_(0),
+                 stateAskedMs_(-1), hudPower_(-1), hudSaid_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
                  firstShapeMs_(-1), shapesConfirmed_(0), shapeErrors_(0), shapeAcks_(0), startsRefused_(false),
                  wideW_(0), wideH_(0), scanSizedCount_(0), scanZeroCount_(0), scanRefused_(0), scanHud_(0), scanHudW_(0), scanHudH_(0), scanHudErr_(0) {
         memset(pend_, 0, sizeof pend_);
+        memset(refusedAt_, 0, sizeof refusedAt_);
         memset(barMs_, 0, sizeof barMs_);
         memset(testAcks_, 0, sizeof testAcks_);
         memset(testErrors_, 0, sizeof testErrors_);
@@ -311,6 +276,23 @@ public:
     }
 
     uint16_t kombi() const { return kombi_; }
+    bool kombiSure() const { return kombiSure_; }      // it has answered from there
+
+    // which of the cluster's terminals is drawn into (cluster.hpp), on which transmission type, and whether the bar and the
+    // shapes may go out as a Start. Another one than before has confirmed and refused nothing yet
+    // trusted: what its state word says is known from cars
+    void use(uint8_t inst, bool slow, bool starts, bool trusted) {
+        if (inst == inst_ && slow == slow_ && starts == starts_ && trusted == trusted_) return;
+        inst_ = inst; slow_ = slow; starts_ = starts; trusted_ = trusted;
+        for (unsigned i = 0; i < unsigned(kPend); ++i) pend_[i].valid = false;
+        streak_ = 0; lastAckMs_ = -1; notNow_ = noStateWord_ = false; taken_ = 0;
+        memset(refusedAt_, 0, sizeof refusedAt_);
+        yieldUntil_ = 0; burstStart_ = -1; burstCount_ = 0;
+        drewMs_ = drewBeforeMs_ = -1;
+        hudPower_ = -1; hudState_ = 0x10000; hudSaid_ = -1;
+    }
+    // the state word was asked for: an answer comes within 6 s
+    void stateAsked(long long now) { stateAskedMs_ = now; }
 
     void sent(const Out& m, long long now, int test = -1) {
         ++sent_;
@@ -329,7 +311,7 @@ public:
     void take(const In& m, long long now, Log& log) {
         if (m.fblock != kTerminal || (m.inst != 0 && m.inst != kScanHudInst)) return;
         if ((m.src & 0xFF00u) != 0x0100u) return;            // only the cluster answers (0101, 0102 in some cars)
-        if (m.inst == kScanHudInst) {
+        if (m.inst == kScanHudInst && inst_ != kScanHudInst) {
             if (m.src != kombi_ || m.fkt != kImageGetSize) return;
             if (m.op == kOpResultAck && match(m, now) && matchedTest_ == kTestScan) {
                 int w = 0, h = 0;
@@ -344,7 +326,7 @@ public:
             }
             return;
         }
-        if (!kombiSure_ && (m.op == kOpResultAck || m.op == kOpStatus)) {
+        if (!kombiSure_ && m.inst == 0 && (m.op == kOpResultAck || m.op == kOpStatus)) {
             if (m.src != kombi_) {
                 char line[80];
                 snprintf(line, sizeof line, "cluster answers from %04X, not %04X", m.src, kombi_);
@@ -353,19 +335,30 @@ public:
             kombi_ = m.src; kombiSure_ = true;
         }
         if (m.src != kombi_) return;
-        // state word C01 from the cluster: bit 0x4000 says whether the HUD itself is switched on in iDrive
+        // state word C01 from the cluster, a 6WB's from its HUD's terminal as well: bit 0x4000 says whether the HUD itself is
+        // switched on in iDrive
         if (m.fkt == kStateWord && m.op == kOpStatus && m.data.size() >= 2) {
             const unsigned v = (unsigned(m.data[0]) << 8) | m.data[1];
-            if (v != hudState_) {
-                if (hudPower_ == 0 && (v & kHudOnBit)) forgetRefusals();   // what it refused while it was off says nothing
-                hudState_ = v;
-                hudPower_ = (v & kHudOnBit) ? 1 : 0;
-                char line[64];
-                snprintf(line, sizeof line, "HUD state C01 = %04X: HUD %s", v, hudPower_ ? "on" : "off");
-                log.line(line);
-            }
+            const bool asked = stateAskedMs_ >= 0 && now - stateAskedMs_ < kStateAnswerMs;
+            stateAskedMs_ = -1;
+            if (v == 0xFFFFu) { noStateWord_ = true; return; }   // none: such a cluster may want another transmission type
+            const int on = (v & kHudOnBit) ? 1 : 0;
+            if (v == hudState_ && (hudPower_ == on || asked)) return;
+            if (hudPower_ == 0 && on) forgetRefusals();          // what it refused while it was off says nothing
+            hudState_ = v; hudSaid_ = on;
+            // Nobody has read the answer of a 6WA-full to this question yet. An "off" counts there once the bit was seen set,
+            // or when the cluster tells it by itself: a word that means something else must not empty a HUD that works
+            const bool unsure = asked && !trusted_ && !on && hudPower_ < 0;
+            if (!unsure) hudPower_ = on;
+            char line[96];
+            snprintf(line, sizeof line, "HUD state C01 = %04X: HUD %s%s", v, on ? "on" : "off",
+                     unsure ? " (not seen on before, drawn all the same)" : "");
+            log.line(line);
             return;
         }
+        if (m.inst != inst_) return;                 // a 6WB's own terminal: BMW draws there beside its HUD
+        // "not now": four cars' clusters refuse every command on transmission type 0 so, and take type 4 (nbt_cluster)
+        if (!slow_ && !acks_ && refusalCode(m) == kNotNow && match(m, now, true) && matchedTest_ < 0) { ++errors_; notNow_ = true; return; }
         // error 04, "no such operation", to a Start of ours: this cluster takes the bar and the shapes only as a
         // StartResultAck (F15 of 2026-12-28). An Error names no area, so the function and the time have to do
         if (m.op == kOpError && byteAt(m, 0) == kNoSuchOp && !startsRefused_ && startedLately(m.fkt, now)) {
@@ -406,7 +399,7 @@ public:
             if (matchScanError(now)) ++scanRefused_;
             return;
         }
-        if (m.op == kOpErrorAck) {
+        if (m.op == kOpErrorAck || (m.op == kOpError && !starts_)) {
             if (match(m, now, true)) {
                 if (matchedTest_ >= 0) {
                     if (matchedTest_ == kTestScan) { ++scanRefused_; return; }
@@ -418,6 +411,7 @@ public:
                     return;
                 }
                 ++errors_;
+                if (m.op == kOpErrorAck && !byteAt(m, 0) && byteAt(m, 1) < unsigned(kAreas)) ++refusedAt_[byteAt(m, 1)];
                 if (isShape(m.fkt)) ++shapeErrors_;      // a drawing refused says nothing about the texts
                 else ++streak_;
                 char line[120];
@@ -453,6 +447,7 @@ public:
             // nbt_cluster hears these answers too, and takes them for the iDrive navigation's
             if (m.fkt == 0x227 || isShape(m.fkt)) ourDrawing(now);
             ++acks_; streak_ = 0; lastAckMs_ = now;
+            if (!byteAt(m, 0) && byteAt(m, 1) < unsigned(kAreas)) taken_ |= 1ull << byteAt(m, 1);
             if (isShape(m.fkt)) ++shapeAcks_;
             if (m.fkt == 0x227 && barStarts_ && ++barConfirmed_ == 10)   // a few may be nbt_cluster's own bars
                 log.line("the cluster confirms the bar although not asked: the arrows may still come 20 s late");
@@ -503,7 +498,13 @@ public:
     void neverSent(unsigned n) {
         for (unsigned i = 0; i < n && i < unsigned(kPend); ++i) pend_[(next_ - 1 - i) % kPend].valid = false;
     }
-    void forgetHudPower() { hudPower_ = -1; hudState_ = 0x10000; }
+    void forgetHudPower() { hudPower_ = -1; hudState_ = 0x10000; hudSaid_ = -1; }
+    int hudSaid() const { return hudSaid_; }        // what the state word last said: -1 nothing, 0 off, 1 on
+    bool notNow() const { return notNow_; }         // our commands on transmission type 0 refused with error 41
+    bool noStateWord() const { return noStateWord_; }
+    // has the cluster carried out a command for this area, and how often has it refused one?
+    bool tookArea(unsigned area) const { return area < unsigned(kAreas) && (taken_ >> area & 1); }
+    unsigned refusedArea(unsigned area) const { return area < unsigned(kAreas) ? refusedAt_[area] : 0; }
     unsigned testAcks(int i) const { return testAcks_[i]; }
     unsigned testErrors(int i) const { return testErrors_[i]; }
     void forgetTest(int i) { testAcks_[i] = testErrors_[i] = 0; }
@@ -543,14 +544,6 @@ public:
 
 private:
     struct Pending { uint16_t fkt; uint8_t inst, inst0, inst1; int8_t test; long long ms; bool used, valid, start; };
-    // [area] and the width and height; a 7-byte answer has one byte more before them (nbt_cluster, cluster_detect.hpp)
-    static bool parseSize(const In& m, int& w, int& h) {
-        const size_t at = m.data.size() >= 7 ? 3 : 2;
-        if (m.data.size() < at + 4) return false;
-        w = int(byteAt(m, at) << 8 | byteAt(m, at + 1));
-        h = int(byteAt(m, at + 2) << 8 | byteAt(m, at + 3));
-        return true;
-    }
     void heardSize(const In& m, int test, Log& log) {
         int w = 0, h = 0;
         if (!parseSize(m, w, h)) return;
@@ -584,7 +577,7 @@ private:
         }
         return false;
     }
-    enum { kNoSuchOp = 0x04 };
+    enum { kNoSuchOp = 0x04, kAreas = 64, kStateAnswerMs = 6000 };
     static bool isShape(uint16_t fkt) { return fkt == 0x21D || fkt == 0x20E; }
     bool startedLately(uint16_t fkt, long long now) const {
         for (unsigned i = 0; i < kPend; ++i)
@@ -602,7 +595,7 @@ private:
     }
     static unsigned byteAt(const In& m, size_t i) { return i < m.data.size() ? m.data[i] : 0; }
     long long matchMs(const Pending& p) const {
-        return !p.start ? kMatchMs : barConfirmed_ >= unsigned(kConfirms) ? kStartLateMs : kStartMatchMs;
+        return slow_ ? int(kSlowMatchMs) : !p.start ? kMatchMs : barConfirmed_ >= unsigned(kConfirms) ? kStartLateMs : kStartMatchMs;
     }
     // the oldest picture of ours without an answer, now answered; 0 when there is none
     const Pending* waitingPicture(long long now) {
@@ -622,7 +615,7 @@ private:
         for (unsigned i = 0; i < kPend; ++i) {
             Pending& p = pend_[(next_ + i) % kPend];     // the oldest first
             if (!p.valid || p.used || p.inst != m.inst || p.fkt != m.fkt || now - p.ms >= matchMs(p) || (silent && p.start)) continue;
-            if (toStart ? (!p.start && p.inst == 0) : m.data.size() >= 2 && (m.data[0] != p.inst0 || m.data[1] != p.inst1)) continue;
+            if (toStart ? (!p.start && p.inst == 0 && starts_) : m.data.size() >= 2 && (m.data[0] != p.inst0 || m.data[1] != p.inst1)) continue;
             p.used = true; matchedMs_ = p.ms; matchedTest_ = p.test;
             if (p.test < 0 && p.start && !error && isShape(m.fkt)) ++shapesConfirmed_;
             return true;
@@ -632,7 +625,14 @@ private:
 
     uint16_t kombi_;
     bool kombiSure_;
+    uint8_t inst_;                       // use()
+    bool slow_, starts_, trusted_;
+    bool notNow_, noStateWord_;
+    unsigned long long taken_;           // bit n: a command for area n was carried out
+    unsigned refusedAt_[kAreas];
+    long long stateAskedMs_;             // -1: not asked, or answered
     int hudPower_;                       // C01 bit 0x4000: -1 unknown, 0 off, 1 on
+    int hudSaid_;                        // the same, also where it is not taken for sure
     unsigned hudState_;                  // last C01 state word heard from the cluster
     Pending pend_[kPend];
     unsigned next_;
@@ -659,17 +659,7 @@ private:
     int scanHud_, scanHudW_, scanHudH_, scanHudErr_;
 };
 
-// ---- the F15's fields ----------------------------------------------------------------------------------------------
-
-// A 6WA whose BMW navigation uses the colour HUD's areas (nbt_cluster.cpp kF15Hud, from SFGtoha's F15, PR 10, and
-// Rainer's F11, discussion 56): the container 0x01, distance 0x10, unit 0x0D, street 0x0C, bar 0x13, the arrow pair
-// 0x04 / 0x05. Distance, unit and bar show only while the sub-containers kSubs are visible.
-struct Layout { unsigned area, dist, unit, street, bar, drawA, drawB; };
-const Layout kF15 = { 0x01, 0x10, 0x0D, 0x0C, 0x13, 0x04, 0x05 };
-const unsigned kSubs[] = { 0x09, 0x0A, 0x0B, 0x0F, 0x11, 0x13, 0x14 };
-const size_t kSubCount = sizeof kSubs / sizeof kSubs[0];
-
-inline void put16(std::vector<uint8_t>& b, unsigned v) { b.push_back(uint8_t(v >> 8)); b.push_back(uint8_t(v)); }
+// ---- the commands ---------------------------------------------------------------------------------------------------
 
 // the commands, byte for byte as nbt_cluster sends them: StartResultAck, transmission type 0 (on 4 the cluster's answers
 // came up to 3.3 s late), each payload starting with the area
@@ -766,6 +756,14 @@ inline int barValue(int rpm, int maxRpm) {
     return int((long long)rpm * 255 / maxRpm);
 }
 
+// where the recognised cluster is kept (cluster_store.hpp)
+class ClusterStore {
+public:
+    virtual ~ClusterStore() {}
+    // other: not the kind of cluster this install has drawn on, so every proof of its drawing goes first. False: not written
+    virtual bool save(const Cluster& c, bool other) = 0;
+};
+
 // ---- the app -------------------------------------------------------------------------------------------------------
 
 class App {
@@ -785,12 +783,16 @@ public:
            kFrame3WaitMs = 1000, // both frames stay off ~1 s before Frame 3 swap (PR 462: < 300 ms stayed dark)
            kRestMs = 3000,       // an area hidden and shown again at once can stay dark (nbt-aacp, PR 462)
            kTestSumMs = 3000,    // and counts the answers so long after its drawing
+           kAgainAfterMs = 30000,// the rpm was away for so long: the ignition was off, the cluster is asked again
+           kSlowEveryMs = 1000,  // on transmission type 4 answers take up to 3.3 s: fewer commands there
+           kSlowDialEveryMs = 3000, kSlowAnswerMs = 10000, kSlowLateMs = 6000,
            kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
     // whether the cluster carries out what we send: a HUD it does not know may leave every command unanswered
     enum Answer { kAwaited, kAnswered, kNoAnswer };
 
     App(const Options& o, Sink& sink, Log& log)
-        : o_(o), sink_(sink), log_(log), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
+        : o_(o), sink_(sink), log_(log), cluster_(k6waFull), l_(&kF15), store_(0), recognises_(false), saveTried_(false),
+          wasDown_(false), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
           lastRefresh_(-1), shownRpm_(), shownBar_(-1), guidanceOn_(false), gets_(0), lastGet_(-1),
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
           drawn_(0), gearSeen_(0), gear_(0), modeSeen_(0), driveMode_(0), shownAt_(-1), answer_(kAwaited),
@@ -807,9 +809,23 @@ public:
         log_.line(line);
     }
 
+    // the cluster is asked which one it is before anything is drawn (cluster.hpp). Without this call it is taken for the 6WA-full.
+    // stored: the type of an earlier start, if any; proven: this install's drawing is proven
+    void recognise(const Cluster& stored, bool proven, ClusterStore* store) {
+        recognises_ = true; store_ = store; stored_ = stored;
+        // without a stored type every proof there is belongs to a 6WA-full: any other is stored before it is drawn
+        cluster_ = stored.type == kClusterUnknown ? Cluster(k6waFull) : stored;
+        useLayout();
+        rec_.remember(stored, proven);
+        rec_.begin();
+    }
+    const Cluster& cluster() const { return cluster_; }
+    const Recogniser& recogniser() const { return rec_; }
+
     // on the main thread, for each message the callback thread queued
     void take(const In& m, long long now) {
         feed_.take(m, now, log_);
+        if (recognises_) rec_.take(m, now, log_);
         term_.take(m, now, log_);
     }
 
@@ -821,7 +837,8 @@ public:
         if (!on) return;
         // switched on again is one more try: after a refusal nothing is sent, so nothing else could end it
         term_.forgetRefusals();
-        again_ = 0; refusedMs_ = -1;
+        again_ = 0; refusedMs_ = -1; saveTried_ = false;
+        if (recognises_ && !rec_.known()) rec_.begin();
         refused_ = gearRefused_ = dialRefused_ = sportRefused_ = false;
     }
     bool drawing() const { return o_.draw; }
@@ -879,6 +896,10 @@ public:
         if (w.linkUp && linkSince_ < 0) linkSince_ = now;
         if (!w.linkUp) linkSince_ = -1;
         if (!w.linkUp || w.hmiDown) term_.forgetHudPower();
+        // the network was away, or the ignition: another look at the cluster. What was known holds until it answers
+        const bool down = !w.linkUp || w.hmiDown || (feed_.rpmMs() >= 0 && now - feed_.rpmMs() > kAgainAfterMs);
+        if (recognises_ && wasDown_ && !down && rec_.looked()) rec_.begin();
+        wasDown_ = down;
         // iDrive went down or the link was lost during area test 2, when nothing could be sent: undone first of all
         if (framesToRestore() && !shown_ && w.linkUp && !w.hmiDown) {
             log_.line("area test 2: frame 1 put back, the test had been cut off");
@@ -907,16 +928,23 @@ public:
         } else if (navMs_ >= 0 && now - navMs_ >= kNavHoldMs) { navMs_ = -1; term_.forgetOthers(); }
         tryAgain(now);
         const char* why = 0;
-        bool phone = false, others = false;
+        bool phone = false, others = false, askAll = false;
         if (!w.linkUp) why = "no MOST link";
         else if (w.hmiDown) why = "iDrive is restarting";
         else if (w.settling) why = "just switched on";
-        else if (term_.refused() && !term_.hudOff()) why = "the cluster refuses our commands";
+        else if (term_.refused() && !term_.hudOff()) {
+            why = "the cluster refuses our commands";
+            askAll = looksOther() && navMs_ < 0 && !term_.othersDraw(now) && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
+        }
         else if (navMs_ >= 0) { why = "the phone guides"; phone = true; }
         else if (term_.othersDraw(now)) { why = "someone else draws"; others = true; }
         else if (term_.hudOff()) why = "HUD is switched off";    // after those two: their fields are not hidden
         else if (feed_.rpmMs() < 0) why = "no rpm heard yet";
         else if (now - feed_.rpmMs() > kFreshMs) why = "rpm not fresh";
+        if (recognises_ && (!why || askAll)) {
+            const char* const cluster = askCluster(now);
+            if (!why || !term_.refused()) why = cluster;     // other fields than those it refused
+        }
         if (why) {
             // iDrive down or no link: send nothing at all, the state is lost anyway
             if (shown_ && w.linkUp && !w.hmiDown) {
@@ -955,15 +983,15 @@ public:
     const Terminal& terminal() const { return term_; }
 
     // how the bar and the shapes go out, for the page
-    Confirm confirm() const { return term_.startsRefused() ? kConfirmNeeded : o_.barAck ? kConfirmChosen : kConfirmOff; }
+    Confirm confirm() const { return term_.startsRefused() || !cluster_.startsTried() ? kConfirmNeeded : o_.barAck ? kConfirmChosen : kConfirmOff; }
 
     // one line for /fs/ram3/nbthud-status
     std::string status(long long now) const {
         static const char* const names[] = {"off", "drawing", "aside", "stopped"};
-        char b[256];
+        char b[320];
         const long long age = feed_.rpmMs() < 0 ? -1 : now - feed_.rpmMs();
-        snprintf(b, sizeof b, "code=%d confirm=%d state=%s why=%s rpm=%d rpm_age_ms=%lld rpm_msgs=%u kinds=%d kombi=%04X sent=%u acks=%u "
-                 "refused=%u foreign=%u", int(code()), int(confirm()), names[state_], why_,
+        snprintf(b, sizeof b, "code=%d confirm=%d cluster=%d asked=%d hud=%d state=%s why=%s rpm=%d rpm_age_ms=%lld rpm_msgs=%u kinds=%d kombi=%04X sent=%u acks=%u "
+                 "refused=%u foreign=%u", int(code()), int(confirm()), clusterShown(), int(asked()), int(hudSeen()), names[state_], why_,
                  feed_.rpm(), age, feed_.rpmCount(), feed_.kinds(), term_.kombi(), term_.sentCount(), term_.acks(),
                  term_.errors(), term_.foreign());
         return b;
@@ -982,10 +1010,88 @@ public:
         if (!strcmp(why_, "the cluster refuses our commands")) return kCodeRefused;
         if (!strcmp(why_, "iDrive is restarting")) return kCodeHmiDown;
         if (!strcmp(why_, "no MOST link")) return kCodeNoLink;
+        if (!strcmp(why_, kWhyAsking)) return kCodeAsking;
+        if (!strcmp(why_, kWhyUnknown)) return kCodeNoCluster;
+        if (!strcmp(why_, kWhyNoHud)) return kCodeNoHud;
+        if (!strcmp(why_, kWhyNotSaved)) return kCodeNotSaved;
         return kCodeStarting;
     }
 
+    // for the page (codes.hpp): what is known of the cluster, from when, and its HUD
+    int clusterShown() const { return !recognises_ || rec_.known() || stored_.type != kClusterUnknown ? int(cluster_.type) : int(kClusterUnknown); }
+    Asked asked() const { return !recognises_ || rec_.known() ? kAskedKnown : rec_.gaveUp() ? kAskedNoAnswer : rec_.looked() ? kAskedNow : kAskedNot; }
+    HudSeen hudSeen() const {
+        if (clusterShown() && !hasHud(cluster_.type)) return kHudNone;
+        return term_.hudSaid() < 0 ? kHudNotSaid : term_.hudSaid() ? kHudOn : kHudOff;
+    }
+
 private:
+    static const char* const kWhyAsking;
+    static const char* const kWhyUnknown;
+    static const char* const kWhyNoHud;
+    static const char* const kWhyNotSaved;
+    static const char* const kWhyNotYet;
+
+    void useLayout() {
+        l_ = &layoutOf(cluster_.type);
+        term_.use(l_->inst, cluster_.slow, cluster_.startsTried(), cluster_.type == k6waExtended || cluster_.type == k6wb);
+    }
+    // one question to the cluster when one is due, and what its answers change. 0: its HUD is there to be drawn into
+    const char* askCluster(long long now) {
+        Out q;
+        if (rec_.step(now, term_.kombi(), term_.kombiSure(), q, log_)) {
+            if (q.fkt == kStateWord) term_.stateAsked(now);
+            sink_.send(q);
+        }
+        // only where no command on type 0 was ever carried out: a cluster that works is not moved to another type
+        if (!cluster_.slow && !term_.acks() && (term_.notNow() || (term_.noStateWord() && !rec_.fastWorks()))) {
+            log_.line(term_.notNow() ? "the cluster refuses our commands on transmission type 0 (error 41): on type 4 from here on"
+                                     : "the cluster has no state word (FFFF): on transmission type 4 from here on");
+            rec_.setSlow();
+        }
+        otherFields();
+        if (looksOther()) return kWhyAsking;             // nothing more into fields it refuses, until area 15 has spoken
+        Cluster c;
+        if (!rec_.usable(now, c)) return rec_.gaveUp() ? kWhyUnknown : kWhyAsking;
+        if (!c.sameAs(cluster_)) {
+            if (shown_) hide(now);                       // with the fields it was drawn with
+            cluster_ = c; saveTried_ = false;
+            drawn_ = 0; redraw_ = false; gearRefused_ = dialRefused_ = sportRefused_ = false;
+            useLayout();
+        }
+        if (!keep(c)) return kWhyNotSaved;
+        if (c.type != k6waFull) return hasHud(c.type) ? kWhyNotYet : kWhyNoHud;   // the other HUDs come next
+        return hasHud(c.type) ? 0 : kWhyNoHud;
+    }
+    // the type on flash, only when it is another one than there. Another kind is written before it is drawn: its proofs must
+    // not be taken for this one's after a restart
+    bool keep(const Cluster& c) {
+        const bool other = !c.sameAs(stored_.type == kClusterUnknown ? Cluster(k6waFull) : stored_);
+        if (!other && !(rec_.settled() && (stored_.type == kClusterUnknown || (c.wide && !stored_.wide)))) return true;
+        if (!saveTried_) {
+            saveTried_ = true;
+            if (!store_ || store_->save(c, other)) {
+                stored_ = c; saveTried_ = false;
+                log_.line(("cluster's type kept for the next start: " + std::string(clusterKey(c.type))).c_str());
+                return true;
+            }
+            log_.line("the cluster's type could not be written to flash");
+        }
+        return !other;
+    }
+    // A 2014 F15 made for China has the 6WA-full's function list and refuses its fields: 10, 0D and 13, but not the frame 01.
+    // Never once one of the three was taken: a 6WA-full can lose its areas for a while, and its area 03 is something else
+    bool looksOther() const {
+        return recognises_ && cluster_.type == k6waFull && rec_.known() && rec_.cluster().type == k6waFull && !rec_.cluster().wide && term_.tookArea(kF15.area) &&
+               !term_.tookArea(kF15.dist) && !term_.tookArea(kF15.unit) && !term_.tookArea(kF15.bar) &&
+               term_.refusedArea(kF15.dist) >= 3 && term_.refusedArea(kF15.unit) >= 3 && term_.refusedArea(kF15.bar) >= 1;
+    }
+    // ... and never where area 15 proved the layout, in this start or an earlier one: asked twice first, 10 s apart
+    void otherFields() {
+        if (!looksOther() || rec_.tries15() < 2) return;
+        log_.line("the cluster refuses the 6WA-full's number, unit and bar: the 6WA-extended's fields from here on, the bar on 0B");
+        rec_.setOther();
+    }
     void enter(State s, const char* why, long long now) {
         if (s == state_ && !strcmp(why, why_)) return;
         if (s == kDrawing) { drawingSince_ = now; answer_ = kAwaited; }
@@ -998,16 +1104,17 @@ private:
     // it goes on drawing without an answer: the HUD may show it all the same
     void checkAnswer(long long now) {
         const long long ack = term_.lastAckMs();
-        const Answer a = ack >= drawingSince_ && now - ack <= kAnswerMs ? kAnswered :
-                         now - (ack > drawingSince_ ? ack : drawingSince_) > kAnswerMs ? kNoAnswer : kAwaited;
+        const int wait = cluster_.slow ? int(kSlowAnswerMs) : int(kAnswerMs);
+        const Answer a = ack >= drawingSince_ && now - ack <= wait ? kAnswered :
+                         now - (ack > drawingSince_ ? ack : drawingSince_) > wait ? kNoAnswer : kAwaited;
         if (a == answer_) return;
         if (a == kNoAnswer) log_.line("the cluster has not answered our commands for 5 s: the HUD may show nothing");
         else if (a == kAnswered) log_.line("the cluster answers our commands");
         answer_ = a;
         // the car just started and the cluster woke up after us: what the 3 s refresh does not repeat goes out once more
-        if (a == kAnswered && ack - shownAt_ > kLateMs) {
+        if (a == kAnswered && ack - shownAt_ > (cluster_.slow ? int(kSlowLateMs) : int(kLateMs))) {
             const uint16_t k = term_.kombi();
-            send(textUtf16(k, kF15.unit, "rpm"), now); send(textLatin1(k, kF15.unit, "rpm"), now);
+            number(l_->unit, "rpm", now);
             if (guidanceOn_) send(guidance(k, true), now);
             shownStreet_.clear(); redraw_ = drawn_ != 0; lastRefresh_ = now - kRefreshMs;
         }
@@ -1023,27 +1130,42 @@ private:
         char line[64]; snprintf(line, sizeof line, "refused so far: tried again (%d of %d)", again_, int(kAgainMax)); log_.line(line);
     }
     void send(const Out& m, long long now, int test = -1) {
-        sink_.send(m);
-        if (m.fblock == kTerminal) term_.sent(m, now, test);
+        if (m.fblock != kTerminal) { sink_.send(m); return; }
+        Out to = m;
+        if (test < 0) to.inst = l_->inst;
+        if (cluster_.slow && !to.tx) to.tx = 4;
+        sink_.send(to);
+        term_.sent(to, now, test);
+    }
+    // a number or its unit, and the line above them, in the coding this cluster takes. Those that want transmission type 4
+    // show boxes for Latin-1 letters (nbt_cluster)
+    void number(unsigned area, const std::string& text, long long now) {
+        const uint16_t k = term_.kombi();
+        if (l_->bothCodings || cluster_.slow) send(textUtf16(k, area, text), now);
+        if (!cluster_.slow) send(textLatin1(k, area, text), now);
+    }
+    void line(const std::string& text, long long now) {
+        const uint16_t k = term_.kombi();
+        send(l_->bothCodings || cluster_.slow ? textUtf16(k, l_->street, text) : textLatin1(k, l_->street, text), now);
     }
     void subs(bool on, long long now) {
-        for (size_t i = 0; i < kSubCount; ++i)
-            send(visible(term_.kombi(), kSubs[i], on && !(barHidden_ && kSubs[i] == kF15.bar) &&
-                         !(frameSwapped_ && (kSubs[i] == kJunctionUnit || kSubs[i] == kJunctionBar))), now);   // frame 3's own
+        for (size_t i = 0; i < l_->subCount; ++i)
+            send(visible(term_.kombi(), l_->subs[i], on && !(barHidden_ && l_->subs[i] == l_->bar) &&
+                         !(frameSwapped_ && (l_->subs[i] == kJunctionUnit || l_->subs[i] == kJunctionBar))), now);   // frame 3's own
     }
     // the fields we use made visible, the arrow pair emptied (a ghost of the last turn must not stand beside the rpm)
     void show(long long now) {
         const uint16_t k = term_.kombi();
         barHidden_ = false;
-        send(clear(k, kF15.drawA), now); send(clear(k, kF15.drawB), now);
-        send(textUtf16(k, kF15.street, ""), now);
-        send(visible(k, kF15.area, true), now);
-        send(visible(k, kF15.dist, true), now);
-        send(visible(k, kF15.unit, true), now);
-        send(visible(k, kF15.street, true), now);
+        send(clear(k, l_->drawA), now); send(clear(k, l_->drawB), now);
+        line("", now);
+        send(visible(k, l_->area, true), now);
+        send(visible(k, l_->dist, true), now);
+        send(visible(k, l_->unit, true), now);
+        send(visible(k, l_->street, true), now);
         shownStreet_.clear();
         subs(true, now);
-        send(textUtf16(k, kF15.unit, "rpm"), now); send(textLatin1(k, kF15.unit, "rpm"), now);
+        number(l_->unit, "rpm", now);
         if (o_.guidanceActive) { send(guidance(k, true), now); guidanceOn_ = true; }
         shown_ = true; shownRpm_.clear(); shownBar_ = -1; lastRefresh_ = now; lastDraw_ = -1;
         routeText_ = false; drawn_ = 0; shownAt_ = now; sportTextHidden_ = false;
@@ -1243,7 +1365,7 @@ private:
     // the bar and the shapes ask for a confirmation: chosen in HUD settings > Config, or the cluster takes them only so.
     // A change sends both once more: what went out the other way may never have been drawn
     void chooseForm() {
-        const bool now = o_.barAck || term_.startsRefused();
+        const bool now = o_.barAck || term_.startsRefused() || !cluster_.startsTried();
         if (now == confirmed_) return;
         confirmed_ = now; shownBar_ = -1; redraw_ = drawn_ != 0;
         if (now) term_.confirmationAsked();
@@ -1258,14 +1380,14 @@ private:
     void drawInArrow(const std::vector<Shape>& shapes, int key, bool ack, long long now) {
         const uint16_t k = term_.kombi();
         for (int pass = 0; pass < 2; ++pass) {
-            const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
+            const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);   // no line, BMW's white
             for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], ack), now);
             send(swap(k, from, to, ack), now);
         }
-        send(clear(k, kF15.drawA), now);
-        if (!drawn_) send(visible(k, kF15.drawB, true), now);   // at once, not with the next refresh
+        send(clear(k, l_->drawA), now);
+        if (!drawn_) send(visible(k, l_->drawB, true), now);   // at once, not with the next refresh
         drawn_ = key; redraw_ = false;
     }
     // design C, the same way: first what is seen, then the other area. The colour and "no line" stay with an area over a
@@ -1274,14 +1396,14 @@ private:
         const uint16_t k = term_.kombi();
         const std::vector<Shape> shapes = dialShapes(lit_, gear_);
         for (int pass = 0; pass < 2; ++pass) {
-            const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
+            const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
             if (drawn_ < kDialKey || drawn_ >= kSportKey || redraw_) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
             for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
             send(swap(k, from, to, confirmed_), now);
         }
-        send(clear(k, kF15.drawA), now);
-        if (!drawn_) send(visible(k, kF15.drawB, true), now);
+        send(clear(k, l_->drawA), now);
+        if (!drawn_) send(visible(k, l_->drawB, true), now);
         drawn_ = key; dialMs_ = now; redraw_ = false;
     }
     // design D (Sport): M-style curved rev band, scale numbers, large gear, divider and live driving mode in 04 / 05.
@@ -1290,7 +1412,7 @@ private:
         const uint16_t k = term_.kombi();
         const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_);
         for (int pass = 0; pass < 2; ++pass) {
-            const unsigned to = pass ? kF15.drawB : kF15.drawA, from = pass ? kF15.drawA : kF15.drawB;
+            const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now);
             int curColour = -1;
@@ -1303,27 +1425,26 @@ private:
             }
             send(swap(k, from, to, confirmed_), now);
         }
-        send(clear(k, kF15.drawA), now);
-        if (!drawn_) send(visible(k, kF15.drawB, true), now);
+        send(clear(k, l_->drawA), now);
+        if (!drawn_) send(visible(k, l_->drawB, true), now);
         drawn_ = key; dialMs_ = now; redraw_ = false;
     }
     // BMW's bar makes room for the dial and Sport, and comes back whenever neither is there
     void hideBar(bool hidden, long long now) {
         if (hidden == barHidden_) return;
         barHidden_ = hidden; shownBar_ = -1;
-        send(visible(term_.kombi(), kF15.bar, !hidden), now);
+        send(visible(term_.kombi(), l_->bar, !hidden), now);
     }
     // Sport empties the rpm/unit texts so the whole 207 x 152 area is clear; restored when leaving Sport
     void hideSportText(bool hidden, long long now) {
         if (hidden == sportTextHidden_) return;
         sportTextHidden_ = hidden;
-        const uint16_t k = term_.kombi();
         if (hidden) {
-            send(textUtf16(k, kF15.dist, ""), now); send(textLatin1(k, kF15.dist, ""), now);
-            send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
+            number(l_->dist, "", now);
+            number(l_->unit, "", now);
             shownRpm_.clear();
         } else {
-            send(textUtf16(k, kF15.unit, "rpm"), now); send(textLatin1(k, kF15.unit, "rpm"), now);
+            number(l_->unit, "rpm", now);
             shownRpm_.clear();
         }
     }
@@ -1370,22 +1491,21 @@ private:
         drawn_ = 0; redraw_ = false;
         if (term_.othersDrewOnceSince(now - kNoticeMs)) return;
         const uint16_t k = term_.kombi();
-        send(visible(k, kF15.drawA, false), now); send(visible(k, kF15.drawB, true), now);
-        send(clear(k, kF15.drawA), now); send(clear(k, kF15.drawB), now);
+        send(visible(k, l_->drawA, false), now); send(visible(k, l_->drawB, true), now);
+        send(clear(k, l_->drawA), now); send(clear(k, l_->drawB), now);
     }
     void eraseGear(long long now) {
         if (!drawn_) return;
-        send(clear(term_.kombi(), kF15.drawA), now); send(clear(term_.kombi(), kF15.drawB), now);
+        send(clear(term_.kombi(), l_->drawA), now); send(clear(term_.kombi(), l_->drawB), now);
         drawn_ = 0; redraw_ = false;
     }
     // "Route start" on the street line in place of the rpm, only while nbt_cluster surely waits: it sends a street once,
     // ours written after it would stay. Otherwise its arrows come at once. Texts only: a bar makes it wait longer
     void routeStart(long long now) {
         if (!term_.arrowsWait(now) || term_.othersDraw(now) || term_.othersDrewOnceSince(now - kNoticeMs)) return;
-        const uint16_t k = term_.kombi();
-        send(textUtf16(k, kF15.street, "Route start"), now);
-        send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
-        send(textUtf16(k, kF15.dist, ""), now); send(textLatin1(k, kF15.dist, ""), now);
+        line("Route start", now);
+        number(l_->unit, "", now);
+        number(l_->dist, "", now);
         eraseGear(now);
         routeText_ = true;
         log_.line("HUD: Route start");
@@ -1407,18 +1527,18 @@ private:
     // as nbt_cluster's hide6wa: texts emptied, our fields hidden, the container last
     void hide(long long now) {
         const uint16_t k = term_.kombi();
-        send(textUtf16(k, kF15.dist, ""), now); send(textLatin1(k, kF15.dist, ""), now);
-        send(textUtf16(k, kF15.unit, ""), now); send(textLatin1(k, kF15.unit, ""), now);
-        if (routeText_ || !shownStreet_.empty()) { send(textUtf16(k, kF15.street, ""), now); routeText_ = false; }
+        number(l_->dist, "", now);
+        number(l_->unit, "", now);
+        if (routeText_ || !shownStreet_.empty()) { line("", now); routeText_ = false; }
         eraseGear(now);
         eraseTests(now, false);
-        send(bar(k, kF15.bar, 0, confirmed_), now);
-        send(visible(k, kF15.street, false), now);
+        send(bar(k, l_->bar, 0, confirmed_), now);
+        send(visible(k, l_->street, false), now);
         subs(false, now);
         barHidden_ = false;
-        send(visible(k, kF15.dist, false), now);
-        send(visible(k, kF15.unit, false), now);
-        send(visible(k, kF15.area, false), now);
+        send(visible(k, l_->dist, false), now);
+        send(visible(k, l_->unit, false), now);
+        send(visible(k, l_->area, false), now);
         if (guidanceOn_) {
             // our 00 would close the HUD on the iDrive navigation's arrows while its own route still runs
             if (term_.othersDrewLately(now)) log_.line("route guidance active stays: the iDrive navigation drew lately");
@@ -1429,7 +1549,7 @@ private:
         log_.line("HUD fields hidden");
     }
     void update(long long now) {
-        if (lastDraw_ >= 0 && now - lastDraw_ < kEveryMs) return;
+        if (lastDraw_ >= 0 && now - lastDraw_ < (cluster_.slow ? int(kSlowEveryMs) : int(kEveryMs))) return;
         // nothing new until everything before it went out: on a slow bus the HUD gets the newest rpm less often, instead
         // of a queue of old ones that fills up
         if (sink_.waiting()) return;
@@ -1439,12 +1559,12 @@ private:
         if (testStep(now)) { lastDraw_ = now; return; }
         if (frame3PrepMs_ >= 0) return;   // keep both frames off during the 1 s pre-swap pause
         if (now - lastRefresh_ >= kRefreshMs) {     // after a Check Control message the cluster may have hidden them
-            send(visible(k, kF15.area, true), now);
-            send(visible(k, kF15.dist, true), now);
-            send(visible(k, kF15.unit, true), now);
-            if (!shownStreet_.empty()) send(visible(k, kF15.street, true), now);
+            send(visible(k, l_->area, true), now);
+            send(visible(k, l_->dist, true), now);
+            send(visible(k, l_->unit, true), now);
+            if (!shownStreet_.empty()) send(visible(k, l_->street, true), now);
             subs(true, now);
-            if (drawn_) send(visible(k, kF15.drawB, true), now);
+            if (drawn_) send(visible(k, l_->drawB, true), now);
             if (test_[kTestFrame1].drawn) send2(visible(k, kWideA, true), visible(k, kWideB, true), now, kTestFrame1);
             if (frameSwapped_) send2(visible(k, kFrame3, true), visible(k, kWideA, true), now, kTestFrame3);   // over frame 1
             shownRpm_.clear(); shownBar_ = -1;
@@ -1462,22 +1582,22 @@ private:
         const int value = barValue(feed_.rpm(), o_.maxRpm);
         bool any = false;
         if (!sportTextHidden_ && text != shownRpm_) {
-            send(textUtf16(k, kF15.dist, text), now); send(textLatin1(k, kF15.dist, text), now);
+            number(l_->dist, text, now);
             shownRpm_ = text; any = true;
         }
         if (street != shownStreet_ && !term_.othersDrewOnceSince(now - kNoticeMs)) {
-            send(textUtf16(k, kF15.street, street), now);
-            if (shownStreet_.empty()) send(visible(k, kF15.street, true), now);    // the refresh leaves an empty line out
+            line(street, now);
+            if (shownStreet_.empty()) send(visible(k, l_->street, true), now);    // the refresh leaves an empty line out
             shownStreet_ = street; any = true;
         }
         if (!barHidden_ && value != shownBar_) {
-            send(bar(k, kF15.bar, value, confirmed_), now);
+            send(bar(k, l_->bar, value, confirmed_), now);
             shownBar_ = value; any = true;
         }
         const int want = wanted();
         const bool sport = want >= kSportKey;
         const bool dial = want >= kDialKey && want < kSportKey;
-        const bool ready = !(dial || sport) || dialMs_ < 0 || now - dialMs_ >= kDialEveryMs;
+        const bool ready = !(dial || sport) || dialMs_ < 0 || now - dialMs_ >= (cluster_.slow ? int(kSlowDialEveryMs) : int(kDialEveryMs));
         if ((want != drawn_ || redraw_) && ready && (!want || mayDrawGear(now))) {
             if (sport) drawSport(want, now); else if (dial) drawDial(want, now); else if (want) drawGear(now); else eraseGear(now);
             any = true;
@@ -1503,6 +1623,12 @@ private:
     Options o_;
     Sink& sink_;
     Log& log_;
+    Cluster cluster_;                               // drawn for, or about to be
+    const Layout* l_;
+    Recogniser rec_;
+    Cluster stored_;                                // on flash
+    ClusterStore* store_;
+    bool recognises_, saveTried_, wasDown_;
     VehicleFeed feed_;
     Terminal term_;
     State state_;
@@ -1543,6 +1669,13 @@ private:
     bool frameSwapped_;                             // area test 2 swapped the frames 1 and 3 and has not undone it yet
     bool undoWaits_;                                // that swap, or the undoing of a test, may still be in the send queue
 };
+
+// the whys the page has a code for (code())
+const char* const App::kWhyAsking = "asking which cluster this is";
+const char* const App::kWhyUnknown = "the cluster was not recognised";
+const char* const App::kWhyNoHud = "this car has no head-up display";
+const char* const App::kWhyNotYet = "nothing is drawn on this cluster yet";
+const char* const App::kWhyNotSaved = "the cluster's type could not be kept";
 
 }
 

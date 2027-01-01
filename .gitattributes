@@ -1,3 +1,4 @@
 # read by sh, also from a checkout on Windows
 *.sh text eol=lf
 *.command text eol=lf
+tests/*.txt text eol=lf

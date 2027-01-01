@@ -156,7 +156,11 @@ public:
             "Stopped",
             "iDrive is restarting",
             "No answer from the HUD",
-            "HUD is off in iDrive"};
+            "HUD is off in iDrive",
+            "Asking the cluster",
+            "Cluster not recognised",
+            "No HUD in this car",
+            "Flash took no mark"};
         return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 

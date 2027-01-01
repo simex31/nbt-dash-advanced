@@ -27,6 +27,7 @@
 // Threads: the DSI callback thread only copies messages into a fixed ring; the main thread runs the logic every
 // 20 ms; one sender thread makes the DSI sends (a DSI send has no timeout: docs/FINDINGS.md), 15 ms apart as
 // nbt_cluster does. The process ends with _exit(): DSI keeps its callbacks until then.
+#include "apps/nbt-hud/cluster_store.hpp"
 #include "apps/nbt-hud/draw_guard.hpp"
 #include "apps/nbt-hud/hud.hpp"
 #include "apps/nbt-hud/nav_log.hpp"
@@ -400,6 +401,13 @@ int main(int argc, char** argv) {
     QueueSink out;
     hud::App app(o, out, log);
     if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); app.setSportGuard(&sportGuard); }
+    // which cluster this is: the last start's answer, and a fresh one before anything is drawn. A run by hand writes nothing
+    hud::DrawGuard* const guards[] = {&guard, &gearGuard, &dialGuard, &sportGuard};
+    hud::ClusterFile clusterFile(NBTHUD_HOME, NBTHUD_CLUSTER, NBTHUD_CLUSTER ".tmp", guards, 4);
+    const hud::Cluster stored = hud::ClusterFile::load(NBTHUD_CLUSTER);
+    snprintf(line, sizeof line, "cluster at the last start: %s%s", stored.type ? hud::clusterKey(stored.type) : "not known", stored.slow ? ", on type 4" : "");
+    log.line(line);
+    app.recognise(stored, service && guard.proven(), service ? &clusterFile : 0);
     const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
     long long lastFiles = -1, lastGear = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
     most::LinkState shownLink = most::kDetached;

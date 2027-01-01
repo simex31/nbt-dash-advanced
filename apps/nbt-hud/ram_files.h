@@ -7,6 +7,7 @@
 #define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's HUD settings > Config)
 #define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B, C or D, no file: none (HUD settings > Config)
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
+#define NBTHUD_CLUSTER NBTHUD_HOME "/cluster"    // the cluster as last recognised (cluster.hpp), written by the service
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
 // the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
 #define NBTHUD_DRAW_ATTEMPT NBTHUD_HOME "/draw-attempt"

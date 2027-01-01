@@ -46,6 +46,8 @@ fi
 # nbt-hud: its logic against a pretend car and cluster, then its real MOST build compiled and linked on this PC
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hud.cpp -o "$out/test_hud"
 "$out/test_hud"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hud_cluster.cpp -o "$out/test_hud_cluster"
+"$out/test_hud_cluster"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi -c apps/nbt-hud/main.cpp -o "$out/hud_main.o"
 "$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" platform/most-dsi/most/client.cpp \
     platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_hud_most"

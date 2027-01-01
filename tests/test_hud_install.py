@@ -85,8 +85,10 @@ class Both(unittest.TestCase):
         self.assertTrue(Path(self.hud.home, "draw").exists())
         Path(self.hud.home, "bar-ack").write_text("1\n")              # HUD settings > Config: kept too
         Path(self.hud.home, "bar-rpm").write_text("6000\n")
+        Path(self.hud.home, "cluster").write_text("6wa-full area15\n")  # which cluster the car has does not change with an update
         self.act("install", self.hud_car, self.hud_build)
         self.assertTrue(Path(self.hud.home, "bar-ack").exists())
+        self.assertEqual(Path(self.hud.home, "cluster").read_text(), "6wa-full area15\n")
         self.assertEqual(Path(self.hud.home, "bar-rpm").read_text(), "6000\n")
         self.act("hud-off", self.hud_car)
         self.assertFalse(Path(self.hud.home, "draw").exists())
@@ -106,6 +108,7 @@ class Both(unittest.TestCase):
         Path(self.hud.home, "options").write_text("--get-rpm\n")
         Path(self.hud.home, "gear").write_text("B\n")
         Path(self.hud.home, "bar-4000").write_text("1\n")
+        Path(self.hud.home, "cluster.tmp").write_text("6wa")
         Path(self.hud.home, "bar-rpm.tmp").write_text("6")            # the power went while a choice was written
         self.assertEqual(self.act("uninstall", self.hud_car), "removed")
         self.assertFalse(Path(self.hud.home).exists())
