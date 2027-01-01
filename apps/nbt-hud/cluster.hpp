@@ -21,25 +21,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+#include "apps/nbt-hud/codes.hpp"
 #include "apps/nbt-hud/messages.hpp"
 
 namespace hud {
 
 // ---- the kinds -----------------------------------------------------------------------------------------------------
-
-// the numbers go into the status line for the page (cluster=N)
-enum ClusterType {
-    kClusterUnknown = 0,
-    k6waFull = 1,             // one display under both dials: F10, F11, F15, F25
-    k6waFullOther = 2,        // its function list, but the 6WA-extended's fields and the bar on 0B: an F15 made for China
-    k6waExtended = 3,         // the display in the right half, with a HUD
-    k6waExtendedNoHud = 4,
-    k6wb = 5,                 // the whole cluster one display, with a HUD of its own terminal
-    k6wbNoHud = 6,
-    kClusterTypes = 7
-};
-
-inline bool hasHud(ClusterType t) { return t == k6waFull || t == k6waFullOther || t == k6waExtended || t == k6wb; }
 
 struct Cluster {
     ClusterType type;

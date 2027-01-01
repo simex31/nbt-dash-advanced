@@ -13,6 +13,7 @@
 #define NBTHUD_PAGE_MODE_NOW "mode-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
 #define NBTHUD_PAGE_CONFIRM_MS 10
+#define NBTHUD_PAGE_CLUSTER_MS 10
 #define NBTHUD_PAGE_GEAR_ASK_MS 10
 #define NBTHUD_PAGE_HOME "."
 #include "platform/wrapper-page/test_hmi_host.hpp"
@@ -235,6 +236,42 @@ int main() {
     assert(strstr(bmw::model_texts[about + 5], "GPL-3.0"));
     for (unsigned i = 0; i < unsigned(hud_page::OptionIds::about_lines); ++i)   // iDrive cuts a longer line
         assert(bmw::model_texts[about + i][0] && strlen(bmw::model_texts[about + i]) <= 46);
+    // HUD settings itself: the recognised cluster in words, also when the answer comes while it is open
+    {
+        const unsigned first = hud_page::OptionIds::cluster_line;
+        for (int type = -1; type <= hud::kClusterTypes; ++type) for (int asked = 0; asked < 4; ++asked) for (int state = -1; state < 7; ++state) {
+            HudScreen::ClusterLines l;
+            HudScreen::clusterLines(type, asked, state, l);
+            for (unsigned i = 0; i < 3; ++i) assert(l[i] && strlen(l[i]) <= 23);
+            assert(l[0][0]);
+        }
+        write("status.txt", "code=2 confirm=0 cluster=0 asked=0 hud=0 state=off why=switched off up_s=3\n");
+        bmw::shown(hud_page::OptionIds::settings); runSide();
+        assert(!strcmp(bmw::model_texts[first], "Cluster: not known") && strstr(bmw::model_texts[first + 2], "switched on"));
+        write("status.txt", "code=14 confirm=0 cluster=0 asked=1 hud=0 state=aside up_s=4\n");
+        runSide();                               // the look that comes by itself
+        assert(!strcmp(bmw::model_texts[first], "Cluster: being asked") && !bmw::model_texts[first + 2][0]);
+        write("status.txt", "code=3 confirm=2 cluster=1 asked=2 hud=1 state=drawing up_s=5\n");
+        runSide();
+        assert(!strcmp(bmw::model_texts[first], "Cluster: 6WA-full") && !strcmp(bmw::model_texts[first + 2], "HUD: on"));
+        write("status.txt", "code=2 confirm=0 cluster=1 asked=0 hud=0 state=off up_s=6\n");
+        runSide();
+        assert(!strcmp(bmw::model_texts[first + 2], "As at the last start"));
+        write("status.txt", "code=16 confirm=2 cluster=6 asked=2 hud=3 state=aside up_s=7\n");
+        runSide();
+        assert(!strcmp(bmw::model_texts[first], "Cluster: 6WB") && strstr(bmw::model_texts[first + 2], "none in this car"));
+        for (int looks = 0; looks < 12; ++looks) runSide();          // the line stands still: the service is gone
+        assert(strstr(bmw::model_texts[first], "not running") && !bmw::model_texts[first + 1][0]);
+        write("status.txt", "code=1 state=starting in_s=3\n");
+        runSide();
+        assert(!strcmp(bmw::model_texts[first], "Starting"));
+        unsigned more = 0;
+        for (int idle = 0; idle < 5;) {                               // the looks end by themselves
+            usleep(30000);
+            if (bmw::Runnable* task = side.exchange(0)) { task->run(); ++more; idle = 0; } else ++idle;
+        }
+        assert(more < 60);
+    }
     // HUD settings > Config: the bar's checkbox is a file, unticked at first; one gear entry is always ticked, No gear at first
     typedef hud_page::OptionIds Ids;
     bmw::shown(Ids::config);
