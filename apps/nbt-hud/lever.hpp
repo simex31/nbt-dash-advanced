@@ -14,6 +14,10 @@
 //   - the lock that every tunnel reader takes is held from a request to its answer, about 60 ms on the F15, and no longer.
 //     Another reader tries it once at its start and then after seconds, so NBT Dash's page is looked at first: while it asks for
 //     values nothing is sent, and when it begins to, the lock is let go at once
+//   - it is registered on the tunnel only while nobody else wants it: whether two programs may be at once is not known. When NBT
+//     Dash's page asks, or another reader holds the lock, the process starts itself anew without a link, and comes back
+//     5 s after they are done. The same when the HUD rpm is switched off, and, with long pauses and five times at most, when
+//     the MOST link changes under it
 //   - a busy lock: 10 s of rest. No answer: 5, 15, then 60 s, and after 6 in a row no more. Three refusals or answers of
 //     another length: that request is not sent any more in this run
 #ifndef APPS_NBT_HUD_LEVER_HPP
@@ -71,33 +75,50 @@ public:
     virtual void release() = 0;
 };
 
+// what a process hands on to the one it becomes
+struct LeverCarry {
+    int links; bool noProgram; long long notBefore;
+    LeverCarry() : links(0), noProgram(false), notBefore(0) {}
+};
+
 class LeverReader {
 public:
+    enum Leave { kStay, kForOthers, kForOff, kForLink };
     enum { kEveryMs = 1500, kProgramSoonMs = 300, kBusyMs = 10000, kRefusedMs = 5000, kReplyMs = 2000, kPendingMs = 5000,
-           kStuckMs = 5000, kLinkMs = 15000, kRefusalsMax = 3, kMissesMax = 6, kOthersMs = 3000 };
+           kStuckMs = 5000, kLinkMs = 15000, kRefusalsMax = 3, kMissesMax = 6, kAwayMs = 5000, kLinksMax = 5 };
 
-    LeverReader(dash::Link& link, TunnelLock& lock, Log& log)
-        : link_(link), lock_(lock), log_(log), started_(false), ready_(false), held_(false), sending_(false), open_(false), over_(false),
+    LeverReader(dash::Link& link, TunnelLock& lock, Log& log, const LeverCarry& carry = LeverCarry())
+        : link_(link), lock_(lock), log_(log), carry_(carry), leave_(kStay), started_(false), ready_(false), held_(false), sending_(false), open_(false), over_(false),
           busySaid_(false), did_(0), startMs_(0), sentMs_(0), deadline_(0), due_(0), misses_(0), reads_(0), requests_(0) {
         for (int i = 0; i < 2; ++i) { refusals_[i] = 0; said_[i].clear(); }
+        if (carry.noProgram) refusals_[1] = kRefusalsMax;
     }
 
-    // wanted: the service asks for it now; others: NBT Dash's page wants the tunnel. Never waits for anything
-    void step(long long now, bool wanted, bool others) {
-        if (over_) return;
+    // wanted: the service asks for it now; others: NBT Dash's page wants the tunnel, or another reader has it; on: the HUD rpm is
+    // switched on. Never waits for anything. Once leave() says so nothing is done any more: the process has to start anew
+    void step(long long now, bool wanted, bool others, bool on = true) {
+        if (over_ || leave_) return;
+        wanted = wanted && on;
         if (!started_) {
-            if (!wanted || others) return;
+            if (others) carry_.notBefore = now + kAwayMs;
+            if (!wanted || others || now < carry_.notBefore) return;
             started_ = true; startMs_ = now;
-            if (!link_.start()) { giveUp("the tunnel cannot be opened"); return; }
+            if (!link_.start()) { linkLost(now, "the tunnel cannot be opened"); return; }
         }
-        if (const char* const why = link_.failure()) { giveUp(why); return; }
+        // at once, also in the middle of a request: what it still brings is not waited for
+        if (others || !on) {
+            close(); leave_ = others ? kForOthers : kForOff;
+            log_.line(others ? "off the tunnel: NBT Dash or another app reads" : "off the tunnel: the HUD rpm is switched off");
+            return;
+        }
+        if (const char* const why = link_.failure()) { linkLost(now, why); return; }
         if (!ready_) {
             if (link_.ready()) ready_ = true;
-            else { if (now - startMs_ >= kLinkMs) giveUp("no tunnel within 15 s"); return; }
+            else { if (now - startMs_ >= kLinkMs) linkLost(now, "no tunnel within 15 s"); return; }
         }
         if (sending_) {
             const int s = link_.sent();
-            if (s < 0) { giveUp("a send failed"); return; }
+            if (s < 0) { linkLost(now, "a send failed"); return; }
             if (s > 0) sending_ = false;
             else if (now - sentMs_ >= kStuckMs) { giveUp("a send did not return within 5 s"); return; }
         }
@@ -105,9 +126,8 @@ public:
         for (int i = 0; i < 8 && link_.take(frame); ++i) if (!frame.empty()) answer(dash::unwrap(&frame[0], frame.size()), now);
         if (over_) return;
         if (open_ && now >= deadline_) { close(); missed(now, "no answer"); }
-        if (others || !wanted) {
-            // at once, also in the middle of a request: what it still brings is not waited for
-            if (open_) { close(); due_ = now + kOthersMs; }
+        if (!wanted) {
+            if (open_) { close(); due_ = now + kPendingMs; }
             return;
         }
         if (open_ || sending_ || now < due_ || over_) return;
@@ -121,7 +141,7 @@ public:
         did_ = gate && did_ == unsigned(kLeverDid) && refusals_[1] < kRefusalsMax ? kProgramDid : kLeverDid;
         const uint8_t uds[] = {0x22, uint8_t(did_ >> 8), uint8_t(did_)};
         const dash::Bytes out = dash::wrap(kGearboxUnit, dash::Bytes(uds, uds + 3));
-        if (out.empty() || !link_.send(out)) { giveUp("a request could not be sent"); return; }
+        if (out.empty() || !link_.send(out)) { linkLost(now, "a request could not be sent"); return; }
         ++requests_;
         open_ = sending_ = true; sentMs_ = now; deadline_ = now + kReplyMs;
     }
@@ -130,11 +150,27 @@ public:
     unsigned reads() const { return reads_; }         // goes up with every value taken
     unsigned requests() const { return requests_; }
     bool over() const { return over_; }                // nothing is asked any more in this run
+    bool connected() const { return started_ && !leave_; }
+    // will the next step() open the link?
+    bool wouldConnect(long long now, bool wanted, bool others) const { return !over_ && !started_ && wanted && !others && now >= carry_.notBefore; }
+    Leave leave() const { return leave_; }
+    // for the process this one becomes
+    LeverCarry carry() const { LeverCarry c = carry_; c.noProgram = refusals_[1] >= kRefusalsMax; return c; }
     bool busy() const { return open_ || sending_; }
 
 private:
     int which() const { return did_ == unsigned(kProgramDid); }
     void close() { open_ = false; if (held_) lock_.release(); held_ = false; }
+    // the network went away or came back, or iDrive restarted: MOST registers a program once, so only a new process gets another link
+    void linkLost(long long now, const char* why) {
+        static const int pauses[] = {30000, 60000, 120000, 300000};
+        if (++carry_.links >= kLinksMax) { giveUp(why); return; }
+        close(); leave_ = kForLink;
+        const int pause = pauses[carry_.links - 1];
+        carry_.notBefore = now + pause;
+        char line[140]; snprintf(line, sizeof line, "tunnel lost (%s): tried again in %d s, %d of %d", why, pause / 1000, carry_.links, int(kLinksMax) - 1);
+        log_.line(line);
+    }
     void giveUp(const char* why) {
         close(); over_ = true;
         char line[120]; snprintf(line, sizeof line, "D, S and M are not asked for any more: %s", why); log_.line(line);
@@ -194,6 +230,8 @@ private:
     dash::Link& link_;
     TunnelLock& lock_;
     Log& log_;
+    LeverCarry carry_;
+    Leave leave_;
     bool started_, ready_, held_, sending_, open_, over_, busySaid_;
     unsigned did_;
     long long startMs_, sentMs_, deadline_, due_;

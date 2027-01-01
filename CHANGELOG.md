@@ -16,8 +16,14 @@ NBT HUD asks which instrument cluster the car has, and draws on the head-up disp
   page says so
 - A 6WA-full gets the same commands as from 0.7.3, but for the questions and Sport
 - Sport fits into the part of the area that a HUD shows; its right and lower edge were likely cut off
-- Config: D, S or M with the gear, read from the gearbox. Off at first. It lets NBT Dash read first
-- When a fresh install gets no answer from a cluster, nothing is drawn. It used to draw all the same
+- Config: D, S or M with the gear, read from the gearbox. Off at first. It lets NBT Dash read first and leaves
+  the tunnel for it
+- When a fresh install gets no answer from a cluster, nothing is drawn. It used to draw all the same. Where an older
+  version had drawn for 2 minutes, it still is
+
+### NBT Dash
+
+- Its reader waits up to 1 s for NBT HUD's gearbox reader to leave the tunnel. Nothing changes without D, S or M ticked
 
 ### Documentation
 

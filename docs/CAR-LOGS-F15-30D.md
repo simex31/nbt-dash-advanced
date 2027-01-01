@@ -109,8 +109,8 @@ whether another message on MOST changes with it. To find out: tick Navigation lo
 a few times, some seconds each. Since 0.8.0 NBT HUD can ask the gearbox instead
 ([FINDINGS.md](FINDINGS.md#d-s-or-m)); this car's answer is open.
 
-**The cluster.** At all eight starts of 2026-12-17 its function list was the same and ended in `00 C0 70`, and it refused area 17 with error 9
-after 3.22 to 3.23 s (nbt_cluster's logs): a 6WA-full.
+**The cluster.** At all six starts of 2026-12-17 that the eight saved log sets hold (several sets repeat a start), its function list was the same and
+ended in `00 C0 70`, and it refused area 17 with error 9 after 3.22 to 3.23 s (nbt_cluster's logs): a 6WA-full.
 
 ## MOST and the HUD
 

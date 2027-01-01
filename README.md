@@ -137,7 +137,7 @@ head unit's RAM, so nothing is sent to a control unit.
 - **Read only.** NBT Dash can only send `22` (read identifier), `19 02` (read fault codes), `01` (standard OBD-II
   values) and the two `2C F303` requests that define a dynamic read. Everything else, clearing fault codes included, is
   refused in one place (`core/tunnel.hpp`) and tested.
-- **NBT HUD sends nothing and reads nothing from the car while the HUD rpm is off.** Switched on, it asks the cluster which one it is, writes
+- **NBT HUD sends nothing and reads nothing from the car while the HUD rpm is off**, its gearbox reader included. Switched on, it asks the cluster which one it is, writes
   only the HUD's navigation fields and steps aside when the phone or iDrive guides. With "D, S or M" ticked, off at first, it also
   sends the gearbox two kinds of `22` request.
 - **Startup guard.** If a first start does not last 2 minutes, or iDrive restarts within the same boot, the app is

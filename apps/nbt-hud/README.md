@@ -52,8 +52,13 @@ in three lines: the cluster, what it looks like, and its HUD.
 - The type is kept in the install folder (`cluster`). When the cluster does not answer at a later start, NBT HUD draws by it
   after 1.5 s. Without it, a fresh install draws nothing until the cluster answers.
 - A cluster that sleeps is asked again for about two minutes, and again when the engine starts or the HUD rpm is switched on.
-- For a 6WA-full, whether the HUD is on is only shown, not acted on, until the cluster has said "on" once: nobody has read
-  that cluster's answer yet.
+- NBT HUD asks for the HUD's state too. On a 6WA-full the answer is only shown on the page and never stops the drawing, as nobody
+  has read that cluster's answer yet. Only when the cluster says "off" by itself, after an "on", does NBT HUD stop; it then
+  asks once a minute and goes on when the answer is "on". On the other clusters an answer counts as well.
+- An empty or unknown answer to the first question is asked again. After three times the same unknown one NBT HUD draws by the type
+  of the last start, or nothing.
+- After an update from a version before 0.8.0 that had drawn for 2 minutes in this car, a cluster that does not answer is drawn on as a
+  6WA-full, as that version did, until it answers.
 - On a 6WA-extended nothing is drawn while the cluster shows the guidance in itself and not in the HUD ("Waiting: HUD not
   used"), or does not say where.
 
@@ -97,9 +102,14 @@ requests to an 8-speed, known from an F36). The letter stands before the gear, i
 
 - Not known, or older than 5 s: no letter. Text then shows "4"; with the option off it shows "D4" for every forward gear, as before.
 - It is asked for about every 1.5 s, only while the HUD shows a forward gear with the engine running.
-- NBT Dash reads through the same tunnel. While its page is open NBT HUD asks nothing, so the letter goes. Another reading app may
-  meet a request of about 60 ms and then start a few seconds later.
-- A gearbox that refuses three times, or does not answer six times, is left alone until the next start or until the option is
+- NBT Dash reads through the same tunnel, and whether both may be connected to it at once is not known. So NBT HUD's reader leaves the
+  tunnel as soon as NBT Dash's page asks for values; NBT Dash's reader waits for that, 1 s at most. The letter comes back about
+  5 s after NBT Dash's reader has ended, which is 10 s after its page closed.
+- The same holds for other apps that take the shared lock, but those do not wait: one that starts during a request of about 60 ms
+  finds the tunnel taken and tries again by its own rule.
+- When the MOST connection is lost it tries again after 30 s, 1, 2 and 5 minutes.
+- With the HUD rpm off it sends nothing and is not connected.
+- A gearbox that refuses three times in a row, or does not answer six times, is left alone until the next start or until the option is
   ticked again. `save-logs` fetches `nbthud-lever.log` with the raw answers.
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
@@ -216,4 +226,4 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |
 | `codes.hpp`, `ram_files.h` | status codes and file names both parts share |
 
-`tools/hud_preview.sh` draws the layouts on each HUD. The tests are `tests/test_hud.cpp`, `tests/test_hud_cluster.cpp`, `tests/test_hud_lever.cpp`, `tests/test_hud_page_host.cpp` and `tests/test_hud_install.py`.
+`tools/hud_preview.sh` draws the layouts on each HUD. The tests are `tests/test_hud.cpp`, `tests/test_hud_cluster.cpp`, `tests/test_hud_lever.cpp`, `tests/test_hud_lever_process.py`, `tests/test_hud_page_host.cpp` and `tests/test_hud_install.py`.

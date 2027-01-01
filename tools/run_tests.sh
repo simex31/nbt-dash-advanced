@@ -65,6 +65,8 @@ if python3 -c "import PIL" 2>/dev/null; then
 fi
 python3 -B tests/test_hud_install.py > "$out/hud_install.log" 2>&1 || { cat "$out/hud_install.log"; exit 1; }
 echo "nbt-hud install tests passed"
+python3 -B tests/test_hud_lever_process.py > "$out/hud_lever.log" 2>&1 || { cat "$out/hud_lever.log"; exit 1; }
+echo "gearbox reader process tests passed ($(grep -o "^Ran [0-9]* tests" "$out/hud_lever.log"))"
 python3 -B tests/test_installer.py > "$out/installer.log" 2>&1 || { cat "$out/installer.log"; exit 1; }
 python3 -B tests/test_app.py > "$out/app.log" 2>&1 || { cat "$out/app.log"; exit 1; }
 python3 -B tests/test_reboot.py > "$out/reboot.log" 2>&1 || { cat "$out/reboot.log"; exit 1; }

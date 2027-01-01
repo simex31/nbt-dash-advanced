@@ -21,19 +21,19 @@ struct Box : dash::Link {
     int lever, program;
     int leverBytes, programBytes;      // how long its answers are
     unsigned nrc, huNrc;               // refuses, or the head unit does
-    bool silent, silentProgram, neverReady, hangs, broken;
+    bool silent, silentProgram, neverReady, hangs, broken; const char* lost;
     int ms;
     std::vector<dash::Bytes> asked; std::vector<long long> askedAt;
     std::deque<std::pair<long long, dash::Bytes> > due;
     unsigned overlaps, starts;
     bool inFlight;
     Box() : now(0), lever(3), program(1), leverBytes(6), programBytes(2), nrc(0), huNrc(0), silent(false), silentProgram(false), neverReady(false),
-            hangs(false), broken(false), ms(60), overlaps(0), starts(0), inFlight(false) {}
+            hangs(false), broken(false), lost(0), ms(60), overlaps(0), starts(0), inFlight(false) {}
     bool start() { ++starts; return !broken; }
     bool ready() { return starts && !neverReady; }
     bool registered() { return starts != 0; }
     int sent() { return hangs ? 0 : 1; }
-    const char* failure() { return 0; }
+    const char* failure() { return lost; }
     void counters(char* line, unsigned) { line[0] = 0; }
     bool take(dash::Bytes& f) {
         if (due.empty() || due.front().first > now) return false;
@@ -69,11 +69,23 @@ struct Lock : hud::TunnelLock {
     bool take() { if (busy) return false; CHECK(!held); held = true; ++takes; since = box.now; return true; }
     void release() { held = false; const long long t = box.now - since; total += t; if (t > longest) longest = t; }
 };
+// the process, which becomes a new one each time it leaves the tunnel
 struct Run {
-    Lines log; Box box; Lock lock; hud::LeverReader reader; bool wanted, others;
-    Run() : lock(box), reader(box, lock, log), wanted(true), others(false) {}
-    void go(long long ms) { for (const long long end = box.now + ms; box.now < end; box.now += 10) { reader.step(box.now, wanted, others); } }
-    char letter() const { return hud::leverLetter(reader.value(), box.now); }
+    Lines log; Box box; Lock lock; hud::LeverReader* p; bool wanted, others, on; unsigned lives;
+    Run() : lock(box), p(new hud::LeverReader(box, lock, log)), wanted(true), others(false), on(true), lives(1) {}
+    ~Run() { delete p; }
+    void go(long long ms) {
+        for (const long long end = box.now + ms; box.now < end; box.now += 10) {
+            p->step(box.now, wanted, others, on);
+            if (!p->leave()) continue;
+            CHECK(!p->connected() && !lock.held);
+            const hud::LeverCarry c = p->carry();
+            delete p; p = new hud::LeverReader(box, lock, log, c); ++lives; box.due.clear(); box.inFlight = false;
+        }
+    }
+    char letter() const { return hud::leverLetter(p->value(), box.now); }
+private:
+    Run(const Run&); Run& operator=(const Run&);
 };
 
 void meanings() {
@@ -124,16 +136,50 @@ void traffic() {
         Run r; r.go(5000);
         r.box.ms = 1500;
         while (!r.lock.held) r.go(10);
+        const unsigned starts = r.box.starts;
         r.others = true; r.go(20);
-        CHECK(!r.lock.held);
+        CHECK(!r.lock.held && !r.p->connected() && r.lives == 2);       // and off the tunnel
         const size_t n = r.box.asked.size(); r.go(60000);
-        CHECK(r.box.asked.size() == n && !r.reader.over());
-        r.others = false; r.box.ms = 60; r.go(5000);
-        CHECK(r.letter() == 'D');
+        CHECK(r.box.asked.size() == n && !r.p->over() && r.box.starts == starts);
+        r.others = false; r.box.ms = 60; r.go(4900);
+        CHECK(r.box.starts == starts);                                  // 5 s after they are done
+        r.go(2000);
+        CHECK(r.letter() == 'D' && r.box.starts == starts + 1);
+        r.on = false; r.go(20);                                         // the HUD rpm off: not one request, off the tunnel too
+        CHECK(!r.p->connected()); const size_t m = r.box.asked.size(); r.go(30000);
+        CHECK(r.box.asked.size() == m && r.box.starts == starts + 1);
+        r.on = true; r.go(3000); CHECK(r.letter() == 'D');
+    }
+    {   // another app on the tunnel from the beginning: not even a link
+        Run r; r.others = true; r.go(60000);
+        CHECK(r.box.starts == 0 && r.lives == 1);
+    }
+    {   // the MOST link changes: a new one after 30 s, later after longer, the fifth time no more
+        Run r; r.go(5000); CHECK(r.letter() == 'D');
+        static const int pauses[] = {30000, 60000, 120000, 300000};
+        for (int i = 0; i < 4; ++i) {
+            const unsigned starts = r.box.starts;
+            r.box.lost = "link-state"; r.go(20); r.box.lost = 0;
+            CHECK(!r.p->over()); r.go(pauses[i] - 100);
+            CHECK(r.box.starts == starts);
+            r.go(3000); CHECK(r.box.starts == starts + 1 && r.letter() == 'D');
+        }
+        r.box.lost = "link-state"; r.go(20); r.box.lost = 0; r.go(900000);
+        CHECK(r.p->over() && r.box.starts == 5);
+    }
+    {   // the service writes and takes back its word
+        char dir[] = "/tmp/nbthud-ask-XXXXXX"; CHECK(mkdtemp(dir) != 0);
+        const std::string f = std::string(dir) + "/ask", tmp = f + ".tmp"; char text[32];
+        hud::LeverAsk ask(f.c_str(), tmp.c_str());
+        ask.step(false, 100); CHECK(access(f.c_str(), F_OK) != 0);
+        ask.step(true, 1000); ask.step(true, 1500); hud::smallFile(f.c_str(), text, sizeof text); CHECK(atoi(text) == 1000);
+        ask.step(true, 2000); hud::smallFile(f.c_str(), text, sizeof text); CHECK(atoi(text) == 2000);
+        ask.step(false, 2020); CHECK(access(f.c_str(), F_OK) != 0);
+        ask.step(true, 2040); CHECK(access(f.c_str(), F_OK) == 0); ask.step(false, 2060); rmdir(dir); CHECK(access(dir, F_OK) != 0);
     }
     {   // another reader holds the lock: asked for it every 10 s, said once
         Run r; r.lock.busy = true; r.go(60000);
-        CHECK(r.box.asked.empty() && r.log.count("another app reads") == 1 && !r.reader.over());
+        CHECK(r.box.asked.empty() && r.log.count("another app reads") == 1 && !r.p->over());
         r.lock.busy = false; r.go(11000);
         CHECK(r.letter() == 'D');
     }
@@ -144,11 +190,11 @@ void traffic() {
         if (kind == 2) r.box.leverBytes = 5;
         if (kind == 3) r.box.leverBytes = 7;
         r.go(600000);
-        CHECK(r.box.asked.size() == 3 && r.reader.over() && !r.lock.held && !r.letter() && r.log.has("not asked for any more"));
+        CHECK(r.box.asked.size() == 3 && r.p->over() && !r.lock.held && !r.letter() && r.log.has("not asked for any more"));
     }
     {   // the program alone refused: D and M of the lever stay
         Run r; r.box.lever = 6; r.box.programBytes = 1; r.go(60000);
-        CHECK(!r.reader.over() && !r.letter() && r.log.has("the shift program is not asked for"));
+        CHECK(!r.p->over() && !r.letter() && r.log.has("the shift program is not asked for"));
         unsigned programs = 0;
         for (size_t i = 0; i < r.box.asked.size(); ++i) programs += r.box.asked[i][10] == 0x44;
         CHECK(programs == 3);
@@ -159,7 +205,7 @@ void traffic() {
     for (int kind = 0; kind < 3; ++kind) {   // no answer, or busy: less and less often, then no more
         Run r; r.box.silent = kind == 0; r.box.huNrc = kind == 1 ? 0x25 : kind == 2 ? 0x21 : 0;
         r.go(600000);
-        CHECK(r.box.asked.size() == 6 && r.reader.over() && !r.lock.held && r.lock.longest <= 2020);
+        CHECK(r.box.asked.size() == 6 && r.p->over() && !r.lock.held && r.lock.longest <= 2020);
         for (size_t i = 1; i < r.box.askedAt.size(); ++i) CHECK(r.box.askedAt[i] - r.box.askedAt[i - 1] >= (i < 2 ? 5000 : i < 3 ? 15000 : 60000));
     }
     {   // pending: waited for 5 s at most
@@ -168,14 +214,14 @@ void traffic() {
     }
     {   // a send that never returns, a link that never comes, one that cannot start
         Run r; r.box.hangs = true; r.box.silent = true; r.go(20000);
-        CHECK(r.reader.over() && r.box.asked.size() == 1 && !r.lock.held);
-        Run s; s.box.neverReady = true; s.go(20000); CHECK(s.reader.over() && s.box.asked.empty());
-        Run u; u.box.broken = true; u.go(1000); CHECK(u.reader.over());
+        CHECK(r.p->over() && r.box.asked.size() == 1 && !r.lock.held);
+        Run s; s.box.neverReady = true; s.go(900000); CHECK(s.p->over() && s.box.asked.empty() && s.box.starts == 5);
+        Run u; u.box.broken = true; u.go(900000); CHECK(u.p->over() && u.box.starts == 5);
     }
     {   // a late answer to the lever is not the program's
         Run r; r.box.lever = 5; r.go(3000);
         r.box.ms = 2500; r.go(30000);
-        CHECK(!r.letter() && r.reader.value().program != 4 && !r.box.due.size());
+        CHECK(!r.letter() && r.p->value().program != 4 && !r.box.due.size());
     }
 }
 

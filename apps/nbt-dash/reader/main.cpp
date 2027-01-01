@@ -67,6 +67,8 @@ int main(int argc, char** argv) {
         log.line("another tunnel reader holds the lock (exit 4)");
         return kExitLocked;
     }
+    // NBT HUD may be on the tunnel for its gear letter. It has seen the page's want file and is leaving: 20 ms as a rule, 1 s at most
+    for (int i = 0; i < 50 && lockHeld((root + NBT_DASH_LEVER_LINK_LOCK).c_str()); ++i) usleep(20000);
     unlink(paths.restart.c_str());   // a restart asked of an earlier reader that was gone already: done by this start
     long long now = nowMs();
     if (now < 0) return kExitLocal;

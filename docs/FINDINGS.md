@@ -27,6 +27,7 @@ CLAIM = reported without a log. "Tested" means a PC test covers the guard.
 | A MOST "Notification Set" rebooted a car | CLAIM | neither app sends a Set |
 | DSI callbacks run on one thread; a slow handler loses messages, and a send has no timeout | CODE | no file access in callbacks; a blocked send ends the session, tested |
 | Two readers in the tunnel at once | EMULATOR | a lock file shared with other apps lets one in at a time |
+| Whether two programs may be registered for the tunnel (06/F0) at once | open | NBT HUD's gearbox reader leaves the tunnel for NBT Dash, whose reader waits until it is gone, tested |
 
 ## Restart loops and the startup guard
 
@@ -114,8 +115,8 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 
 ## Which cluster
 
-Known from nbt-aacp (`cluster_detect.hpp`, `nbt_cluster.cpp` and its discussions) and, for the 6WA-full, from eight start logs of this
-project's F15 (2026-12-17). NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp`) has not run in a car.
+Known from nbt-aacp (`cluster_detect.hpp`, `nbt_cluster.cpp` and its discussions) and, for the 6WA-full, from six starts of this
+project's F15 on 2026-12-17. NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp`) has not run in a car.
 
 | Finding | Tag | What NBT HUD does |
 |---|---|---|
@@ -125,9 +126,9 @@ project's F15 (2026-12-17). NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp
 | Area 15 is 286 x 150 on a 6WA-full. Some refuse it at one start and give it at another | CAR: F15, two F10 | asked up to five times while it draws; only its size proves something, tested |
 | A 2014 F15 made for China has the 6WA-full's list, refuses 10, 0D and 13 and uses the 6WA-extended's fields, with the bar on 0B | CAR: one owner | changes over when all three are refused and area 15 is not proven, tested |
 | The cluster answers at 0102 in an F25 and an F26; in the F26 another instrument at 0101 says "no such block" | CAR: nbt-aacp | both are asked, tested |
-| Three F25 and one F10 refuse every command on transmission type 0 (error 41) and give FFFF for a state word | CAR: nbt-aacp | everything on type 4, texts in UTF-16, at most once a second, tested. Never where a command on type 0 was carried out |
+| Three F25 and one F10 refuse every command on transmission type 0 (error 41) and give FFFF for a state word | CAR: nbt-aacp | everything on type 4, texts in UTF-16, at most once a second, tested. Never where a command on type 0 was carried out; a cluster that took type 0 at an earlier start is moved by error 41 only |
 | A cluster can still sleep when the head unit starts | CAR: an F25 | asked again with growing pauses, tested |
-| State word C01: 0x4000 the HUD is on; 0x0004 the guidance is in the cluster, unless 0x0001 is set | CAR: 6WA-extended, 6WB | believed there. What a 6WA-full answers when asked is not known: an "off" counts only after an "on" |
+| State word C01: 0x4000 the HUD is on; 0x0004 the guidance is in the cluster, unless 0x0001 is set | CAR: 6WA-extended, 6WB | believed there. What a 6WA-full answers when asked is not known: there no answer stops the drawing, only an "off" it tells by itself after an "on", tested |
 | A 6WA-extended's fields move with the guidance. An F33 tells only the new size (52/00 CFF), no new word | CAR: nbt-aacp | the newer of both counts; nothing is drawn in the cluster, tested |
 | A 6WB's HUD shows each shape as it arrives | CAR: F11 | drawn into the area of 1F and 20 that is not seen, tested. That 20 stands in the same place as 1F is taken from its size |
 | A 6WB HUD's texts reach into the top 28 percent of area 1F | CAR: F10 | the gear and the dial stay below it |
