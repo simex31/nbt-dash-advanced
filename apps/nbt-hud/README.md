@@ -110,7 +110,8 @@ requests to an 8-speed, known from an F36). The letter stands before the gear, i
 - When the MOST connection is lost it tries again after 30 s, 1, 2 and 5 minutes.
 - With the HUD rpm off it sends nothing and is not connected.
 - A gearbox that refuses three times in a row, or does not answer six times, is left alone until the next start or until the option is
-  ticked again. `save-logs` fetches `nbthud-lever.log` with the raw answers.
+  ticked again. One that only leaves the shift program unanswered six times is still asked for the lever: D and M stay, and there is no
+  letter in the M/S gate. `save-logs` fetches `nbthud-lever.log` with the raw answers.
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
 

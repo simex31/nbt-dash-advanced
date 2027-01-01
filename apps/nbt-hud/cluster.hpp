@@ -281,13 +281,16 @@ public:
         if (m.fkt == kFunctionList) { takeList(m, now, log); return; }
         if (!open_ || m.src != asked_.dst || m.inst != asked_.inst || m.fkt != asked_.fkt) return;
         // the same answer comes once for every receiver. Its copies name the area; those of an Error do not, and are over
-        // before the next question goes out (500 ms at least)
-        if (m.op == kOpErrorAck && (m.data.size() < 2 || m.data[0] != asked_.data[0] || m.data[1] != asked_.data[1])) return;
-        if (m.op == kOpResultAck && (m.data.size() < 2 || m.data[1] != asked_.data[1])) return;
+        // before the next question goes out (500 ms at least). The state word's question has no area to compare
+        if (asked_.fkt == kImageGetSize) {
+            if (m.op == kOpErrorAck && (m.data.size() < 2 || m.data[0] != asked_.data[0] || m.data[1] != asked_.data[1])) return;
+            if (m.op == kOpResultAck && (m.data.size() < 2 || m.data[1] != asked_.data[1])) return;
+        }
         const int code = refusalCode(m);
         if (code == kNotNow && asked_.tx == 0) {
             if (!slow_) log.line("the cluster refuses transmission type 0 (error 41): everything on type 4 from here on");
             slow_ = true; open_ = false; nextMs_ = now;
+            if (m.fkt == kStateWord) gets4_ = true;          // on type 4 next, or it would be asked and refused without a pause
             return;
         }
         if (m.fkt == kStateWord) {

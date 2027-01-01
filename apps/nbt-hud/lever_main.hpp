@@ -13,6 +13,7 @@
 #include "core/demand.hpp"
 #include "core/lock.hpp"
 #include "apps/nbt-hud/ram_files.h"
+#include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -103,6 +104,7 @@ int leverRun(int argc, char** argv, LinkT& link, Log& log, long long (*clock)(),
     const long long began = clock();
     unsigned written = 0;
     const char* why = 0;
+    char failed[96];
     for (;;) {
         const long long now = clock();
         // all of it looked at before every step, so that no request goes out after a switch was turned
@@ -136,13 +138,15 @@ int leverRun(int argc, char** argv, LinkT& link, Log& log, long long (*clock)(),
             char* const next[] = {argv[0], option, links, program, before, 0};
             for (int fd = 3; fd < 1024; ++fd) fcntl(fd, F_SETFD, FD_CLOEXEC);
             execv(argv[0], next);
-            why = "it could not start itself anew";          // ending closes the link just as well
+            const int error = errno;
+            snprintf(failed, sizeof failed, "it could not start itself anew (errno %d, %s)", error, strerror(error));
+            why = failed;                                    // ending closes the link just as well
             break;
         }
         usleep(reader.busy() ? 10000 : reader.connected() ? 20000 : 250000);
     }
     unlink(RAM3_NBTHUD_LEVER);
-    char line[96];
+    char line[180];
     snprintf(line, sizeof line, "end: %s, %u requests, %u values", why, reader.requests(), reader.reads());
     log.line(line);
     return 0;

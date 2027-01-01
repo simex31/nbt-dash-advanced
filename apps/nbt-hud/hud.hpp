@@ -834,7 +834,7 @@ public:
 
     App(const Options& o, Sink& sink, Log& log)
         : o_(o), sink_(sink), log_(log), cluster_(k6waFull), l_(&kF15), store_(0), recognises_(false), saveTried_(false),
-          wasDown_(false), planeW_(kPlaneW), planeH_(kPlaneH), planePair_(false), planeShown_(0), moves_(0), againMs_(-1), movedMs_(-1),
+          wasDown_(false), assumed_(false), planeW_(kPlaneW), planeH_(kPlaneH), planePair_(false), planeShown_(0), moves_(0), againMs_(-1), movedMs_(-1),
           holdMs_(0), holdUntil_(-1), stateMs_(-1), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
           lastRefresh_(-1), shownRpm_(), shownBar_(-1), guidanceOn_(false), gets_(0), lastGet_(-1),
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
@@ -988,8 +988,9 @@ public:
             why = "HUD is switched off";
             if (stateMs_ < 0) stateMs_ = now;
             const bool due = (cluster_.guidanceMoves() && term_.moves() != moves_) || now - stateMs_ >= kStateAgainMs;
-            askState = recognises_ && rec_.known() && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
-            if (askState && due) { moves_ = term_.moves(); stateMs_ = now; rec_.wantState(); }
+            // also while the type is asked for anew (the ignition was off): that ends with the state word, and nothing else would
+            askState = recognises_ && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
+            if (askState && rec_.known() && due) { moves_ = term_.moves(); stateMs_ = now; rec_.wantState(); }
         }
         else if (feed_.rpmMs() < 0) why = "no rpm heard yet";
         else if (now - feed_.rpmMs() > kFreshMs) why = "rpm not fresh";
@@ -1071,11 +1072,11 @@ public:
     }
 
     // for the page (codes.hpp): what is known of the cluster, from when, and its HUD
-    int clusterShown() const { return !recognises_ || rec_.known() || stored_.type != kClusterUnknown ? int(cluster_.type) : int(kClusterUnknown); }
+    int clusterShown() const { return !recognises_ || rec_.known() || assumed_ || stored_.type != kClusterUnknown ? int(cluster_.type) : int(kClusterUnknown); }
     Asked asked() const { return !recognises_ || rec_.known() ? kAskedKnown : rec_.gaveUp() ? kAskedNoAnswer : rec_.looked() ? kAskedNow : kAskedNot; }
     HudSeen hudSeen() const {
         if (clusterShown() && !hasHud(cluster_.type)) return kHudNone;
-        if (cluster_.type == k6waExtended && term_.hudSaid() == 1 && term_.place() == 1) return kHudInCluster;
+        if (cluster_.guidanceMoves() && term_.hudSaid() == 1 && term_.place() == 1) return kHudInCluster;
         return term_.hudSaid() < 0 ? kHudNotSaid : term_.hudSaid() ? kHudOn : kHudOff;
     }
 
@@ -1108,7 +1109,8 @@ private:
         otherFields();
         if (looksOther()) return kWhyAsking;             // nothing more into fields it refuses, until area 15 has spoken
         Cluster c;
-        if (!rec_.usable(now, c)) return rec_.gaveUp() ? kWhyUnknown : kWhyAsking;
+        assumed_ = rec_.usable(now, c);
+        if (!assumed_) return rec_.gaveUp() ? kWhyUnknown : kWhyAsking;
         if (!c.sameAs(cluster_)) {
             if (shown_) hide(now);                       // with the fields it was drawn with
             cluster_ = c; saveTried_ = false;
@@ -1784,6 +1786,7 @@ private:
     Cluster stored_;                                // on flash
     ClusterStore* store_;
     bool recognises_, saveTried_, wasDown_;
+    bool assumed_;                                  // there is a type to draw for, be it one that no answer confirmed
     int planeW_, planeH_; bool planePair_;          // a 6WB HUD's drawing area, and whether 20 is the same size as 1F
     unsigned planeShown_;                           // which of the two is seen, 0 none
     unsigned moves_;                                // Terminal::moves() as last looked at

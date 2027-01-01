@@ -6,6 +6,7 @@
 #include "tests/hud_cars.hpp"
 #include <deque>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 using namespace cars;
@@ -202,6 +203,17 @@ void traffic() {
         r.box.lever = 0; r.go(3000); CHECK(r.letter() == 'D');
         r.box.lever = 1; r.go(3000); CHECK(!r.letter());
     }
+    {   // the program alone never answered: six tries, then the lever only
+        Run r; r.box.lever = 5; r.box.silentProgram = true; r.go(120000);
+        unsigned programs = 0;
+        for (size_t i = 0; i < r.box.asked.size(); ++i) programs += r.box.asked[i][10] == 0x44;
+        CHECK(programs == 6 && !r.p->over() && !r.lock.held && r.log.count("the shift program is not asked for") == 1);
+        r.box.lever = 3; r.go(3000); CHECK(r.letter() == 'D');
+        r.box.lever = 5; r.others = true; r.go(1000); r.others = false; r.go(20000);      // nor by the process it becomes
+        programs = 0;
+        for (size_t i = 0; i < r.box.asked.size(); ++i) programs += r.box.asked[i][10] == 0x44;
+        CHECK(programs == 6 && r.lives == 2);
+    }
     for (int kind = 0; kind < 3; ++kind) {   // no answer, or busy: less and less often, then no more
         Run r; r.box.silent = kind == 0; r.box.huNrc = kind == 1 ? 0x25 : kind == 2 ? 0x21 : 0;
         r.go(600000);
@@ -234,6 +246,28 @@ void sharedLock() {
     CHECK(dash::lockHeldBy(getpid(), path) == false);
     mine.release();
     dash::ReaderLock again; CHECK(again.take(path));
+    again.release();
+    // NBT Dash's reader comes while another process holds it: the gearbox reader in a request (it is waited for), or any other
+    const std::string link = std::string(path) + "-link";
+    for (int lever = 0; lever < 2; ++lever) {
+        int ready[2]; char c = 0;
+        CHECK(pipe(ready) == 0);
+        const pid_t child = fork();
+        if (!child) {
+            dash::ReaderLock on, shared;
+            const bool ok = (!lever || on.take(link.c_str())) && shared.take(path) && write(ready[1], "1", 1) == 1;
+            usleep(300000);
+            _exit(!ok);
+        }
+        CHECK(child > 0 && read(ready[0], &c, 1) == 1);
+        dash::ReaderLock dash;
+        CHECK(dash::takeFromLever(dash, path, link.c_str()) == (lever == 1));
+        dash.release();
+        int status = 1;
+        CHECK(waitpid(child, &status, 0) == child && !status);
+        close(ready[0]); close(ready[1]);
+    }
+    unlink(link.c_str());
     unlink(path);
 }
 

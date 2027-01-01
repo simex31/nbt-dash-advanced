@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     }
     LogFile log(root + "/fs/ram3/nbtdash-reader.log");
     ReaderLock lock;
-    if (!lock.take((root + NBT_DASH_SHARED_LOCK).c_str())) {
+    if (!takeFromLever(lock, (root + NBT_DASH_SHARED_LOCK).c_str(), (root + NBT_DASH_LEVER_LINK_LOCK).c_str())) {
         log.line("another tunnel reader holds the lock (exit 4)");
         return kExitLocked;
     }

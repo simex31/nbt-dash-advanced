@@ -79,6 +79,20 @@ private:
     int fd_;
 };
 
+// the shared lock for NBT Dash's reader. NBT HUD's gearbox reader may hold it for the request it is in: waited for while that one is on
+// the tunnel, 1 s at most. Any other reader's lock is a no at once. The link is looked at before the lock is tried: once it is free that
+// reader has let go of both, so the last try counts
+inline bool takeFromLever(ReaderLock& lock, const char* shared, const char* link) {
+    if (lock.take(shared)) return true;
+    for (int i = 0; i < 50; ++i) {
+        const bool there = lockHeld(link);
+        if (there) usleep(20000);
+        if (lock.take(shared)) return true;
+        if (!there) return false;
+    }
+    return false;
+}
+
 }
 
 #endif

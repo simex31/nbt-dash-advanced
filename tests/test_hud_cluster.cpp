@@ -146,6 +146,53 @@ void askedWordNeverStops() {
     }
 }
 
+// switched off in iDrive, then the ignition off and on, then switched on without a word from the cluster: found by asking
+void offOverAnIgnition() {
+    const Kombi all[] = {ownF15(), extended(true), wb(true)};
+    for (int kind = 0; kind < 3; ++kind) {
+        const uint8_t inst = kind == 2 ? 2 : 0;
+        Lines log; Car car(all[kind]); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
+        car.drive(a, 20000);
+        a.take(car.state(0x5C78, inst), car.now); car.drive(a, 2000);      // past the second in which an "off" may be our own answer
+        CHECK(a.state() == hud::App::kDrawing);
+        car.kombi.state = 0x1C78; a.take(car.state(0x1C78, inst), car.now); car.drive(a, 1000);
+        CHECK(a.code() == hud::kCodeHudOff);
+        car.rpm = 0; car.drive(a, 60000);
+        const size_t quiet = car.commands();
+        car.rpm = 810; car.drive(a, 20000);
+        CHECK(a.recogniser().known() && a.code() == hud::kCodeHudOff && car.commands() == quiet);
+        car.kombi.state = 0x5C78; car.drive(a, 62000);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+}
+
+// the state word's question names no area: an answer that does must not be compared with one
+void stateWordRefused() {
+    static const uint8_t ops[] = {hud::kOpErrorAck, hud::kOpResultAck, hud::kOpError};
+    for (int kind = 0; kind < 3; ++kind) {
+        Lines log; Car car(ownF15()); hud::App a(on(), car, log);
+        a.recognise(hud::Cluster(hud::k6waFull, false, true), true, 0);     // area 15 is proven: the word is asked for first
+        for (int i = 0; i < 500 && !car.count(hud::kStateWord); ++i) car.drive(a, 20);
+        CHECK(car.count(hud::kStateWord) == 1 && !car.count(hud::kImageGetSize));
+        hud::In m = car.state(0x0017); m.op = ops[kind]; m.data.push_back(0x05);
+        a.take(m, car.now); car.drive(a, 20000);
+        CHECK(a.state() == hud::App::kDrawing && !a.cluster().slow);
+        // with error 41 each time it is asked on type 0: not over and over
+        Lines log2; Car late(ownF15()); hud::App b(on(), late, log2); b.recognise(hud::Cluster(hud::k6waFull, false, true), true, 0);
+        unsigned answered = 0;
+        for (int i = 0; i < 1000; ++i) {
+            late.drive(b, 20);
+            if (late.count(hud::kStateWord) == answered) continue;
+            answered = late.count(hud::kStateWord);
+            m.data.clear();
+            if (ops[kind] != hud::kOpError) { m.data.push_back(0x00); m.data.push_back(0x00); }
+            m.data.push_back(0x41);
+            b.take(m, late.now);
+        }
+        CHECK(b.state() == hud::App::kDrawing && answered >= 1 && answered <= 4);
+    }
+}
+
 // a list that is empty, cut or unknown is no answer: asked again; the stored type is used meanwhile, and stays when it never clears
 void oddLists() {
     for (int kind = 0; kind < 6; ++kind) {
@@ -251,6 +298,7 @@ void lateAndSilent() {
         CHECK(car.commands() == 0);
         car.drive(a, 200000);
         CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeNoAnswer && car.text(0x10) == "810" && car.sent.back().tx == 0);
+        CHECK(a.clusterShown() == hud::k6waFull && a.asked() == hud::kAskedNoAnswer);      // HUD settings must not say that nothing is drawn
     }
 }
 
@@ -370,6 +418,8 @@ void chinaF15() {
     car.drive(a, 40000);
     CHECK(a.cluster().type == hud::k6waFullOther && log.has("extended's fields from here on"));
     CHECK(kept.c.type == hud::k6waFullOther && kept.resets == 1);
+    car.kombi.state = 0x5C7C; a.take(car.state(0x5C7C), car.now); car.drive(a, 1000);
+    CHECK(a.code() == hud::kCodeInCluster && a.hudSeen() == hud::kHudInCluster);
     {   // the owner's car on a bad day: the same refusals, but area 15 was proven before, or is now: its own fields stay
         for (int kind = 0; kind < 2; ++kind) {
             Kombi k = china(); k.wide = true; k.refusals15 = kind ? 0 : 99;
@@ -670,6 +720,8 @@ int main() {
     ownerF15();
     ownerStateWord();
     askedWordNeverStops();
+    offOverAnIgnition();
+    stateWordRefused();
     oddLists();
     noStateWordAlone();
     handsOver();

@@ -19,7 +19,8 @@
 //     5 s after they are done. The same when the HUD rpm is switched off, and, with long pauses and five times at most, when
 //     the MOST link changes under it
 //   - a busy lock: 10 s of rest. No answer: 5, 15, then 60 s, and after 6 in a row no more. Three refusals or answers of
-//     another length: that request is not sent any more in this run
+//     another length: that request is not sent any more in this run. The same for the program alone after 6 without an
+//     answer, 5 s apart, so that the lever is still asked for
 #ifndef APPS_NBT_HUD_LEVER_HPP
 #define APPS_NBT_HUD_LEVER_HPP
 
@@ -89,8 +90,8 @@ public:
 
     LeverReader(dash::Link& link, TunnelLock& lock, Log& log, const LeverCarry& carry = LeverCarry())
         : link_(link), lock_(lock), log_(log), carry_(carry), leave_(kStay), started_(false), ready_(false), held_(false), sending_(false), open_(false), over_(false),
-          busySaid_(false), did_(0), startMs_(0), sentMs_(0), deadline_(0), due_(0), misses_(0), reads_(0), requests_(0) {
-        for (int i = 0; i < 2; ++i) { refusals_[i] = 0; said_[i].clear(); }
+          busySaid_(false), did_(0), startMs_(0), sentMs_(0), deadline_(0), due_(0), reads_(0), requests_(0) {
+        for (int i = 0; i < 2; ++i) { refusals_[i] = misses_[i] = 0; said_[i].clear(); }
         if (carry.noProgram) refusals_[1] = kRefusalsMax;
     }
 
@@ -177,10 +178,13 @@ private:
     }
     void missed(long long now, const char* why) {
         static const int rests[] = {5000, 15000, 60000};
-        due_ = now + rests[misses_ < 2 ? misses_ : 2];
+        int& misses = misses_[which()];               // each its own: a lever that answers says nothing about the program
+        due_ = now + rests[which() ? 0 : misses < 2 ? misses : 2];
         char line[160]; snprintf(line, sizeof line, "gearbox %04X: %s", did_, why);
-        if (!misses_) log_.line(line);
-        if (++misses_ >= kMissesMax) giveUp("the gearbox does not answer");
+        if (!misses) log_.line(line);
+        if (++misses < kMissesMax) return;
+        if (!which()) giveUp("the gearbox does not answer");
+        else noProgram();
     }
     void refused(long long now, const char* why) {
         char line[160]; snprintf(line, sizeof line, "gearbox %04X: %s", did_, why);
@@ -188,7 +192,11 @@ private:
         due_ = now + kRefusedMs;
         if (++refusals_[which()] < kRefusalsMax) return;
         if (!which()) giveUp("refused three times");
-        else log_.line("the shift program is not asked for any more: no letter with the lever in the M/S gate");
+        else noProgram();
+    }
+    void noProgram() {
+        refusals_[1] = kRefusalsMax;                  // also for the process this one becomes
+        log_.line("the shift program is not asked for any more: no letter with the lever in the M/S gate");
     }
     void answer(const dash::Answer& a, long long now) {
         if (!open_) return;                            // one that came too late
@@ -220,7 +228,7 @@ private:
             snprintf(b, sizeof b, "gearbox %04X:", did_); log_.line((b + raw).c_str());
         }
         if (value == -2) { refused(now, "an answer of another length, ignored"); return; }
-        misses_ = 0; refusals_[w] = 0; ++reads_;
+        misses_[w] = refusals_[w] = 0; ++reads_;
         if (w) { v_.program = value; v_.programMs = now; } else { v_.lever = value; v_.leverMs = now; }
         // just put into the gate: S and M are told apart by the program only
         const bool soon = !w && value >= 4 && value <= 6 && (v_.program < 0 || now - v_.programMs > kProgramFreshMs - kEveryMs);
@@ -235,7 +243,7 @@ private:
     bool started_, ready_, held_, sending_, open_, over_, busySaid_;
     unsigned did_;
     long long startMs_, sentMs_, deadline_, due_;
-    int misses_, refusals_[2];
+    int misses_[2], refusals_[2];      // of the lever and the program
     unsigned reads_, requests_;
     std::string said_[2];
     Lever v_;
