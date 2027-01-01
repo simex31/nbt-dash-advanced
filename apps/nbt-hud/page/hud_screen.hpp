@@ -34,6 +34,7 @@
 #define NBTHUD_PAGE_DRAW NBTHUD_DRAW
 #define NBTHUD_PAGE_BAR_ACK NBTHUD_BAR_ACK
 #define NBTHUD_PAGE_GEAR NBTHUD_GEAR
+#define NBTHUD_PAGE_LEVER NBTHUD_LEVER
 #define NBTHUD_PAGE_BAR_RPM NBTHUD_BAR_RPM
 #define NBTHUD_PAGE_AREA RAM3_NBTHUD_AREA
 #define NBTHUD_PAGE_NAV RAM3_NBTHUD_NAV
@@ -75,6 +76,7 @@ public:
         for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
             options_.onAction(hud_page::OptionIds::bar_rpm_pick + i, kBarRpmPick + i);
         options_.onAction(hud_page::OptionIds::bar_ack, kBarAck);
+        options_.onAction(hud_page::OptionIds::lever, kLever);
         options_.onShown(hud_page::OptionIds::areas, kAreas);
         for (unsigned i = 0; i < unsigned(hud_page::OptionIds::area_count); ++i) {
             options_.onAction(hud_page::OptionIds::area_pick + i, kAreaPick + i);
@@ -87,6 +89,9 @@ public:
         unlink(NBTHUD_PAGE_MODE_NOW);
         gearClock_.arm(NBTHUD_PAGE_GEAR_AFTER_MS, 0);
     }
+    // starts the process that asks the gearbox (entry.cpp); none in the PC tests but their own. One that runs already stays alone
+    typedef void (*Start)();
+    static Start& leverStart() { static Start start = 0; return start; }
     void detach() { gearClock_.close(); confirmClock_.close(); clusterClock_.close(); options_.close(); }
     const page_runtime::OptionPages& options() const { return options_; }
 
@@ -209,7 +214,7 @@ public:
 private:
     enum { kConfirmLooks = 6, kClusterLooks = 60, kGearQuickAsks = 15, kGearAsks = 60 };
     enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kGearD, kBarAck, kConfirmAgain, kSubscribe, kGearAsk,
-               kCluster, kClusterAgain, kBarRpm,
+               kLever, kCluster, kClusterAgain, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
                kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count,
                kNav = kAreaPickEnd, kNavPick };
@@ -388,6 +393,9 @@ private:
             if (gearDesign() != design)
                 choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : design == 'C' ? "C\n" : "D\n");
         }
+        // D, S or M: nothing asks the gearbox before this is ticked
+        if (job == unsigned(kLever) && turn(NBTHUD_PAGE_LEVER, access(NBTHUD_PAGE_LEVER, F_OK) == 0) && leverStart()) leverStart()();
+        page.updateModel(Ids::lever_tick, access(NBTHUD_PAGE_LEVER, F_OK) == 0);
         const char design = gearDesign();
         page.updateModel(Ids::gear_none_tick, design == 0);
         page.updateModel(Ids::gear_a_tick, design == 'A');

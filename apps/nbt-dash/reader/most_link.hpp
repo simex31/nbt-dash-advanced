@@ -21,7 +21,7 @@ class MostLink : public Link {
 public:
     enum { kSlots = 8, kFrameMax = 16 + kMaxUds };
 
-    MostLink();
+    explicit MostLink(const char* name = "NBTDASH_DIAG");   // the client's name at the MOST server
     bool start();
     bool ready();
     bool registered();
@@ -46,6 +46,7 @@ private:
     void fail(const char* why) { if (!failure_) failure_ = why; pthread_cond_signal(&wake_); }
 
     nbt::most::Client most_;
+    const char* name_;
     pthread_mutex_t lock_;
     pthread_cond_t wake_;
     bool started_, up_, pending_;

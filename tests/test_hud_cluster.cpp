@@ -413,6 +413,41 @@ void hiddenWhileDrawn() {
         }
         CHECK(!wrong && drawings > 10 && !dark && car.count(0x20E) == 0);
     }
+    // on a real bus, with a route of the phone's at any moment of a redraw: nothing of ours is seen beside its first arrow, and the
+    // queue (128) never fills
+    for (int kind = 0; kind < 3; ++kind) {
+        unsigned most = 0, left = 0;
+        for (int start = 0; start < 60; ++start) {
+            Lines log; Car car(kind == 0 ? wb(true) : kind == 1 ? extended(true) : ownF15()); car.slowBus = true;
+            hud::Options o = on('D'); o.maxRpm = 8000; hud::App a(o, car, log);
+            a.recognise(hud::Cluster(kind == 0 ? hud::k6wb : kind == 1 ? hud::k6waExtended : hud::k6waFull), true, 0);
+            car.world.gear = 12; car.world.driveMode = 9; car.world.leverOn = true; car.world.letter = 'S';
+            for (int i = 0; i < 24; ++i) { car.rpm = 1000 + i % 20 * 300; car.drive(a, 400); }
+            car.drive(a, start * 20);
+            CHECK(a.sportDrawn());
+            car.world.navActive = true; car.drive(a, 1500);
+            const hud::Layout& l = hud::layoutOf(a.cluster().type);
+            bool seen[2] = {false, false}; unsigned ours[2] = {0, 0};
+            for (size_t i = 0; i < car.sent.size(); ++i) {
+                const hud::Out& m = car.sent[i];
+                if (m.data.size() < 2 || (m.data[1] != l.drawA && m.data[1] != l.drawB)) continue;
+                const int at = m.data[1] == l.drawB;
+                if (m.fkt == 0x204) seen[at] = m.data[2] != 0;
+                if (m.fkt == 0x20E) { seen[at] = false; seen[!at] = true; }
+                if (m.fkt == 0x220) ours[at] = 0;
+                if (m.fkt == 0x21D) ++ours[at];
+            }
+            // a whole Sport may stand until the route's first arrow empties its area; half of one may not
+            left += (ours[0] && !seen[0]) || (seen[0] && seen[1]) || (ours[0] && ours[1]);
+            a.setGear('B'); car.world.navActive = false; car.drive(a, 9000); a.setGear('D'); car.drive(a, 3000);
+            CHECK(a.sportDrawn());
+            a.setDraw(false); car.drive(a, 3000);
+            CHECK(!car.shown(l.area));
+            if (car.most > most) most = car.most;
+        }
+        printf("kind %d on a real bus: at most %u waiting\n", kind, most);
+        CHECK(most < 110 && !left);
+    }
     {   // what BMW draws in the cluster, 82/00, beside its HUD is no reason to leave the HUD
         Lines log; Car car(wb(true)); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
         car.drive(a, 10000);

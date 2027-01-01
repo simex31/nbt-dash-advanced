@@ -37,7 +37,8 @@ void show(const cars::Car& car, const hud::App& app, const char* title) {
 }
 }
 
-// usage: hud_preview [KIND LAYOUT RPM MAXRPM GEAR MODE]...    KIND f, e or w; LAYOUT A to D; GEAR driving.gear's number
+// usage: hud_preview [KIND LAYOUT RPM MAXRPM GEAR MODE]...    KIND f, e or w; LAYOUT A to D, with D, S or M after it for the
+// lever ("BS"); GEAR driving.gear's number
 int main(int argc, char** argv) {
     for (int i = 1; i + 5 < argc; i += 6) {
         cars::Lines log;
@@ -46,6 +47,7 @@ int main(int argc, char** argv) {
         hud::App app(o, car, log);
         app.recognise(hud::Cluster(), false, 0);
         car.rpm = atoi(argv[i + 2]); car.world.gear = atoi(argv[i + 4]); car.world.driveMode = atoi(argv[i + 5]);
+        car.world.leverOn = argv[i + 1][1] != 0; car.world.letter = argv[i + 1][1];
         car.drive(app, 20000);
         char title[80];
         snprintf(title, sizeof title, "%s %s", argv[i][0] == 'e' ? "6WA-extended" : argv[i][0] == 'w' ? "6WB" : "6WA-full",

@@ -85,9 +85,12 @@ class Both(unittest.TestCase):
         self.assertTrue(Path(self.hud.home, "draw").exists())
         Path(self.hud.home, "bar-ack").write_text("1\n")              # HUD settings > Config: kept too
         Path(self.hud.home, "bar-rpm").write_text("6000\n")
+        self.assertFalse(Path(self.hud.home, "lever").exists())       # D, S or M: off after an install, kept once ticked
+        Path(self.hud.home, "lever").write_text("1\n")
         Path(self.hud.home, "cluster").write_text("6wa-full area15\n")  # which cluster the car has does not change with an update
         self.act("install", self.hud_car, self.hud_build)
         self.assertTrue(Path(self.hud.home, "bar-ack").exists())
+        self.assertTrue(Path(self.hud.home, "lever").exists())
         self.assertEqual(Path(self.hud.home, "cluster").read_text(), "6wa-full area15\n")
         self.assertEqual(Path(self.hud.home, "bar-rpm").read_text(), "6000\n")
         self.act("hud-off", self.hud_car)

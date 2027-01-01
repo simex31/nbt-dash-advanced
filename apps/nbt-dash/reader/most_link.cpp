@@ -7,8 +7,8 @@
 namespace dash {
 namespace most = nbt::most;
 
-MostLink::MostLink()
-    : started_(false), up_(false), pending_(false), outcome_(1), target_(0), device_(0), head_(0), count_(0),
+MostLink::MostLink(const char* name)
+    : name_(name), started_(false), up_(false), pending_(false), outcome_(1), target_(0), device_(0), head_(0), count_(0),
       received_(0), others_(0), dropped_(0), oversize_(0), failure_(0) {
     pthread_mutex_init(&lock_, NULL);
     pthread_cond_init(&wake_, NULL);
@@ -67,7 +67,7 @@ void MostLink::receive(const most::View& frame, void* self) {
 
 void* MostLink::worker(void* self) {
     MostLink& t = *static_cast<MostLink*>(self);
-    if (!t.most_.start("NBTDASH_DIAG")) {
+    if (!t.most_.start(t.name_)) {
         Lock guard(t.lock_);
         t.fail("registration");
         return NULL;

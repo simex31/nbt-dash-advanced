@@ -6,6 +6,7 @@
 #define NBTHUD_PAGE_DRAW "draw"
 #define NBTHUD_PAGE_BAR_ACK "bar-ack"
 #define NBTHUD_PAGE_GEAR "gear"
+#define NBTHUD_PAGE_LEVER "lever"
 #define NBTHUD_PAGE_BAR_RPM "bar-rpm"
 #define NBTHUD_PAGE_AREA "area"
 #define NBTHUD_PAGE_NAV "nav"
@@ -96,6 +97,9 @@ static char gearTicked() {
     for (unsigned i = 0; i < 5; ++i) if (bmw::model_bools[ticks[i]]) { which = "NABCD"[i]; ++count; }
     return count == 1 ? which : 0;
 }
+
+static int leverStarts = 0;
+static void countStart() { ++leverStarts; }
 
 int main() {
     char dir[] = "/tmp/nbthud-page-XXXXXX";
@@ -299,6 +303,15 @@ int main() {
     unlink("gear");                              // the service's draw guard switched it off
     bmw::shown(Ids::config); runSide();
     assert(gearTicked() == 'N');
+    // D, S or M with the gear: off at first, a file, and its process is started when it is ticked, not when unticked
+    assert(bmw::model_bools[Ids::lever_tick] == 0 && access("lever", F_OK) != 0);
+    HudScreen::leverStart() = countStart;
+    bmw::pressAction(Ids::lever); runSide();
+    assert(bmw::model_bools[Ids::lever_tick] == 1 && access("lever", F_OK) == 0 && leverStarts == 1);
+    bmw::shown(Ids::config); runSide();
+    assert(bmw::model_bools[Ids::lever_tick] == 1 && leverStarts == 1 && gearTicked() == 'N');
+    bmw::pressAction(Ids::lever); runSide();
+    assert(bmw::model_bools[Ids::lever_tick] == 0 && access("lever", F_OK) != 0 && leverStarts == 1);
     // HUD settings > Bar max rpm: always one ticked, 6000 without a choice
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000 && access("bar-rpm", F_OK) != 0);

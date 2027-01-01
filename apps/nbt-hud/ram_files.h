@@ -7,6 +7,7 @@
 #define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's HUD settings > Config)
 #define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B, C or D, no file: none (HUD settings > Config)
 #define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
+#define NBTHUD_LEVER NBTHUD_HOME "/lever"        // D, S or M with the gear (HUD settings > Config), off without the file
 #define NBTHUD_CLUSTER NBTHUD_HOME "/cluster"    // the cluster as last recognised (cluster.hpp), written by the service
 #define NBTHUD_OPTIONS NBTHUD_HOME "/options"    // more options for the service, one line (apps/nbt-hud/README.md)
 // the draw guard (draw_guard.hpp): drawing into the HUD not proven yet in this install, and proven
@@ -26,6 +27,10 @@
 #define RAM3_NBTHUD_PAGE_LOG "/fs/ram3/nbthud-page.log"
 #define RAM3_NBTHUD_GEAR "/fs/ram3/nbthud-gear"          // iDrive's driving.gear, written by the plugin at each change
 #define RAM3_NBTHUD_MODE "/fs/ram3/nbthud-mode"          // iDrive's driving.mode, written by the plugin at each change
+#define RAM3_NBTHUD_LEVER "/fs/ram3/nbthud-lever"        // what the gearbox said (lever.hpp), written by nbt_hud --lever
+#define RAM3_NBTHUD_LEVER_ASK "/fs/ram3/nbthud-lever-ask" // the service wants to know it: when it last did
+#define RAM3_NBTHUD_LEVER_LOG "/fs/ram3/nbthud-lever.log"
+#define RAM3_NBTHUD_LEVER_LOCK "/fs/ram3/nbthud-lever.lock"
 #define RAM3_NBTHUD_AREA "/fs/ram3/nbthud-area"          // and 1, 2, 3 or 4: ticked in HUD settings > Area test
 #define RAM3_NBTHUD_NAV "/fs/ram3/nbthud-nav"            // ticked in HUD settings > Navigation log
 #define RAM3_NBTHUD_NAV_LOG "/fs/ram3/nbthud-nav.log"

@@ -38,8 +38,13 @@ inline const signed char* gearStrokes(char c) {
     static const signed char gR[] = {0,0, 40,0, 40,46, 6,46, 6,34, 28,34, 28,12, 0,12, -1, 0,0, 12,0, 12,80, 0,80, -1,
                                      13,40, 26,40, 40,80, 27,80, -1, -2};
     static const signed char gN[] = {0,0, 12,0, 28,50, 28,0, 40,0, 40,80, 28,80, 12,30, 12,80, 0,80, -1, -2};
+    // D, S and M of the gearbox's lever (lever.hpp). The S bends where the 5 has corners: "S5" must not read as "55"
+    static const signed char gD[] = {0,0, 12,0, 12,80, 0,80, -1, 6,0, 26,0, 40,14, 40,66, 26,80, 6,80, 6,68, 22,68, 28,62, 28,18, 22,12, 6,12, -1, -2};
+    static const signed char gS[] = {12,0, 38,0, 38,12, 15,12, 12,15, 12,29, 17,34, 29,34, 40,45, 40,68, 28,80, 2,80, 2,68, 25,68, 28,65,
+                                     28,51, 23,46, 11,46, 0,35, 0,12, -1, -2};
+    static const signed char gM[] = {0,0, 12,0, 20,24, 28,0, 40,0, 40,80, 28,80, 28,34, 22,52, 18,52, 12,34, 12,80, 0,80, -1, -2};
     static const signed char* const digits[] = {g1, g2, g3, g4, g5, g6, g7, g8};
-    return c >= '1' && c <= '8' ? digits[c - '1'] : c == 'P' ? gP : c == 'R' ? gR : c == 'N' ? gN : 0;
+    return c >= '1' && c <= '8' ? digits[c - '1'] : c == 'P' ? gP : c == 'R' ? gR : c == 'N' ? gN : c == 'D' ? gD : c == 'S' ? gS : c == 'M' ? gM : 0;
 }
 
 // where BMW's own arrow stands in the drawing area of 207 x 152 on this car: x 60 to 114, y 0 to 114 (nbt_cluster's log,
@@ -72,6 +77,16 @@ inline std::vector<Shape> gearShapes(char c, int x = kGearX, int y = kGearY, int
         }
         all.push_back(s);
     }
+    return all;
+}
+
+// the large gear with the lever's letter before it, smaller and on the same line: "D4". 0: the gear alone, in its old place
+inline std::vector<Shape> largeShapes(char gear, char letter) {
+    enum { kPercent = 55, kLetterX = 46, kGearAfterX = 76 };
+    if (!letter) return gearShapes(gear);
+    std::vector<Shape> all = gearShapes(gear, kGearAfterX);
+    const std::vector<Shape> l = gearShapes(letter, kLetterX, kGearY + 80 - 80 * kPercent / 100, kPercent);
+    all.insert(all.end(), l.begin(), l.end());
     return all;
 }
 

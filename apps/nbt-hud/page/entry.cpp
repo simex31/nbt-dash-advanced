@@ -33,10 +33,20 @@ void startService() {
     wrapper_page::note(pid > 0 ? "service: started" : "service: start failed");
 }
 
+// D, S or M (HUD settings > Config): a process of its own beside the service, which ends by itself when it is unticked. A second
+// one finds the first one's lock and leaves
+void startLever() {
+    const pid_t pid = wrapper_page::launch(wrapper_page::files.reader, "--lever");
+    wrapper_page::note(pid > 0 ? "gearbox reader: started" : "gearbox reader: start failed");
+}
+
 bmw::PluginApp* create(bmw::IDispatcher& dispatcher, const char* name, const bmw::Bundle& params,
                        const bmw::Bundle& cfg) {
     bmw::PluginApp* app = wrapper_page::create<wrapper_page::HudScreen>(dispatcher, name, params, cfg);
-    if (app) startService();
+    if (!app) return app;
+    startService();
+    wrapper_page::HudScreen::leverStart() = startLever;
+    if (access(NBTHUD_LEVER, F_OK) == 0) startLever();
     return app;
 }
 }

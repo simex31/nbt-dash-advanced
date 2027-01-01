@@ -70,15 +70,20 @@ public:
     long long now;
     int rpm;                       // 0: the engine is off and says nothing
     unsigned asked15, asked17;
+    bool slowBus;                  // one command every 20 ms, as main.cpp's sender; the others wait and can be given up
+    unsigned most;                 // so many waited at once
 
-    explicit Car(const Kombi& k) : kombi(k), now(0), rpm(810), asked15(0), asked17(0), seen_(0) { world.linkUp = true; }
+    explicit Car(const Kombi& k) : kombi(k), now(0), rpm(810), asked15(0), asked17(0), slowBus(false), most(0), seen_(0) { world.linkUp = true; }
     void send(const hud::Out& m) { sent.push_back(m); sentAt.push_back(now); }
+    unsigned waiting() { return slowBus ? unsigned(sent.size() - seen_) : 0; }
+    unsigned drop() { const unsigned n = waiting(); sent.resize(sent.size() - n); sentAt.resize(sent.size()); return n; }
 
     void drive(hud::App& app, long long ms) {
         for (const long long end = now + ms; now < end; now += 20) {
             if (rpm && now % 100 == 0) app.take(speed(rpm), now);
             app.step(world, now);
-            for (; seen_ < sent.size(); ++seen_) answer(sent[seen_]);
+            if (waiting() > most) most = waiting();
+            for (bool one = true; seen_ < sent.size() && (one || !slowBus); ++seen_, one = false) answer(sent[seen_]);
             for (size_t i = 0; i < due_.size();) {
                 if (due_[i].at > now) { ++i; continue; }
                 const hud::In m = due_[i].m;

@@ -44,10 +44,12 @@ struct World {
     bool hmiDown;         // iDrive is restarting (BimmerConnect Lite's marker)
     int gear;             // iDrive's driving.gear (gear.hpp), 0 not known
     int driveMode;        // iDrive's driving.mode (sport.hpp), 0 not known
+    bool leverOn;         // HUD settings > Config: D, S or M with the gear
+    char letter;          // what the gearbox says (lever.hpp), 0 not known
     bool stop;            // the stop file, a USB disable file, a signal or the time limit
     bool listening;       // messages are taken in; the installed service takes none while the HUD rpm is off
     bool settling;        // just switched on: listening first, whether somebody else draws, before anything is sent
-    World() : linkUp(false), navActive(false), hmiDown(false), gear(0), driveMode(0), stop(false), listening(true), settling(false) {}
+    World() : linkUp(false), navActive(false), hmiDown(false), gear(0), driveMode(0), leverOn(false), letter(0), stop(false), listening(true), settling(false) {}
 };
 
 // EngineSpeed2: [hi][lo], quarter rpm; FFFF is "not known". Anything over 10000 rpm is taken for a misreading.
@@ -835,7 +837,7 @@ public:
           holdMs_(0), holdUntil_(-1), stateMs_(-1), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
           lastRefresh_(-1), shownRpm_(), shownBar_(-1), guidanceOn_(false), gets_(0), lastGet_(-1),
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
-          drawn_(0), gearSeen_(0), gear_(0), modeSeen_(0), driveMode_(0), shownAt_(-1), answer_(kAwaited),
+          drawn_(0), gearSeen_(0), gear_(0), leverOn_(false), letter_(0), modeSeen_(0), driveMode_(0), shownAt_(-1), answer_(kAwaited),
           why_(o.draw ? "start" : "switched off"), guard_(0), gearGuard_(0), dialGuard_(0), sportGuard_(0), refused_(false),
           gearRefused_(false), dialRefused_(false), sportRefused_(false), lit_(-1), dialMs_(-1), barHidden_(false), errorsBefore_(0),
           confirmed_(false), redraw_(false), again_(0), refusedMs_(-1),
@@ -882,6 +884,8 @@ public:
         refused_ = gearRefused_ = dialRefused_ = sportRefused_ = false;
     }
     bool drawing() const { return o_.draw; }
+    // may the gearbox be asked for the lever now? Only for a gear that is in the HUD, with the engine running
+    bool wantsLever() const { return state_ == kDrawing && o_.gear && gear_ >= '1' && gear_ <= '8' && feed_.rpm() >= 400; }
     bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
     bool guardFailed() const { return refused_; }   // the draw guard's mark could not be written: nothing is drawn
 
@@ -956,6 +960,7 @@ public:
         maybeGet(w, now);
         heardGear(w.gear);
         heardMode(w.driveMode);
+        heardLetter(w.leverOn, w.letter);
         if (!o_.draw || refused_) {
             if (shown_ && w.linkUp && !w.hmiDown) leave(now);
             shown_ = false; quietSince_ = -1;
@@ -1443,6 +1448,17 @@ private:
         snprintf(line, sizeof line, "gear %c (driving.gear %d) at %d rpm", gear_ ? gear_ : '?', number, feed_.rpm());
         log_.line(line);
     }
+    // D, S or M stands with a forward gear only
+    void heardLetter(bool on, char letter) {
+        leverOn_ = on;
+        letter = on && gear_ >= '1' && gear_ <= '8' ? letter : 0;
+        if (letter == letter_) return;
+        letter_ = letter;
+        char line[64];
+        snprintf(line, sizeof line, "lever %c (gear %c) at %d rpm", letter ? letter : '?', gear_ ? gear_ : '?', feed_.rpm());
+        log_.line(line);
+    }
+    int letterKey() const { return letter_ == 'D' ? 1 : letter_ == 'S' ? 2 : letter_ == 'M' ? 3 : 0; }
     void heardMode(int mode) {
         if (mode == modeSeen_) return;
         modeSeen_ = mode;
@@ -1466,7 +1482,7 @@ private:
     // so nothing of the gear stays beside the arrow. Without confirmation where the cluster takes that, as the bar:
     // nbt_cluster takes confirmed drawings for the iDrive navigation
     void drawGear(long long now) {
-        drawInArrow(gearShapes(gear_), gear_, confirmed_, now);
+        drawInArrow(largeShapes(gear_, letter_), wantedGear(), confirmed_, now);
     }
     void drawInArrow(const std::vector<Shape>& shapes, int key, bool ack, long long now) {
         const uint16_t k = term_.kombi();
@@ -1502,7 +1518,7 @@ private:
     // clear (nbt_cluster sends them when they change), so they go out with the first drawing only
     void drawDial(int key, long long now) {
         const uint16_t k = term_.kombi();
-        const std::vector<Shape> shapes = dialShapes(lit_, gear_);
+        const std::vector<Shape> shapes = dialShapes(lit_, gear_, letter_);
         const Fit f = fit();
         if (cluster_.type == k6wb) { drawPlane(shapes, now); drawn_ = key; dialMs_ = now; redraw_ = false; return; }
         for (int pass = 0; pass < 2; ++pass) {
@@ -1521,7 +1537,7 @@ private:
     void drawSport(int key, long long now) {
         const uint16_t k = term_.kombi();
         // only the colour 04 is known on every cluster (white, orange at night)
-        const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_, cluster_.type != k6waFull);
+        const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_, cluster_.type != k6waFull, letter_);
         const Fit f = fit();
         if (cluster_.type == k6wb) {
             std::vector<Shape> plain;
@@ -1566,10 +1582,11 @@ private:
             shownRpm_.clear();
         }
     }
+    int wantedGear() const { return gear_ ? letterKey() * 256 + gear_ : 0; }
     // the drawing wanted now: 0 none, a gear's letter (B), the dial (C), or Sport (D)
     int wanted() {
         if (fit().percent < kFitLeast) return 0;                // a drawing area too small for any of it
-        if (o_.gear == 'B') return gear_;
+        if (o_.gear == 'B') return wantedGear();
         if (o_.gear != 'C' && o_.gear != 'D') return 0;
         const bool sport = o_.gear == 'D';
         bool& refused = sport ? sportRefused_ : dialRefused_;
@@ -1583,7 +1600,7 @@ private:
         }
         if (refused) return 0;
         lit_ = sport ? sportLit(feed_.rpm(), o_.maxRpm, lit_) : dialLit(feed_.rpm(), o_.maxRpm, lit_);
-        return sport ? (kSportKey + (driveMode_ & 0xF) * 8192 + lit_ * 256 + gear_) : (kDialKey + lit_ * 256 + gear_);
+        return (sport ? int(kSportKey) + (driveMode_ & 0xF) * 8192 : int(kDialKey)) + letterKey() * 0x20000 + lit_ * 256 + gear_;
     }
     // not in one burst with the fields, and not when somebody just drew: a route may have begun, and its first arrow is
     // drawn only once
@@ -1700,7 +1717,11 @@ private:
         // The driving mode stands on the same line in A, B and C: it is the HUD's top line of about 22 columns, which BMW shows
         // together with its arrow, so it is clear of what B and C draw there. Sport draws the mode itself, unless it is refused
         std::string street;
-        if (o_.gear == 'A' && gear_) { street = gear_ >= '1' && gear_ <= '8' ? "D" : ""; street += gear_; }
+        if (o_.gear == 'A' && gear_) {
+            // without the lever's word a D stands for "a forward gear", as before; with it only what the gearbox said
+            if (gear_ >= '1' && gear_ <= '8' && (letter_ || !leverOn_)) street = letter_ ? letter_ : 'D';
+            street += gear_;
+        }
         const char* const mode = o_.gear && (o_.gear != 'D' || sportRefused_) ? driveModeLabel(driveMode_) : 0;
         if (mode) { if (!street.empty()) street += ' '; street += mode; }
         const std::string text = rpmText(feed_.rpm());
@@ -1776,6 +1797,7 @@ private:
     int drawn_;                                     // what stands in the arrow's place (wanted()), 0 nothing
     int gearSeen_;
     char gear_;
+    bool leverOn_; char letter_;                    // D, S or M (heardLetter())
     int modeSeen_;
     int driveMode_;
     long long shownAt_;                             // when the fields were last shown

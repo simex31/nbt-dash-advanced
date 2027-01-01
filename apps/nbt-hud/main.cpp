@@ -5,6 +5,7 @@
 //                            its startup guard let the plugin load. It waits 5 s, iDrive's start first, reads more
 //                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's checkbox),
 //                            and runs until iDrive goes away, the app is switched off or a stop below
+//   nbt_hud --lever          as the plugin starts it too, with D, S or M ticked: asks the gearbox (lever_main.hpp)
 //   nbt_hud [--draw] [--guidance-active] [--get-rpm] [--max-rpm N] [--minutes N]
 //                            a run by hand over SSH, for a test: ends after --minutes (30)
 //
@@ -30,6 +31,7 @@
 #include "apps/nbt-hud/cluster_store.hpp"
 #include "apps/nbt-hud/draw_guard.hpp"
 #include "apps/nbt-hud/hud.hpp"
+#include "apps/nbt-hud/lever_main.hpp"
 #include "apps/nbt-hud/nav_log.hpp"
 #include "apps/nbt-hud/ram_files.h"
 #include "core/lock.hpp"
@@ -278,15 +280,19 @@ bool readLine(const char* path, std::string& out) {
     return true;
 }
 
+// the minor version of the MOST server to ask for (core/most_version.hpp)
+void setMinor(FileLog& log) {
+    if (getenv("NBT_MOST_MINOR")) return;
+    const char minor[2] = {char('0' + dash::kMostMinor), 0};
+    setenv("NBT_MOST_MINOR", minor, 1);
+    char line[32];
+    snprintf(line, sizeof line, "MOST server 4.%s", minor);
+    log.line(line);
+}
+
 // The MOST link, once: at the start of a run by hand, and in the service when the HUD rpm is first switched on
 bool openMost(FileLog& log) {
-    char line[160];
-    if (!getenv("NBT_MOST_MINOR")) {
-        const char minor[2] = {char('0' + dash::kMostMinor), 0};   // core/most_version.hpp
-        setenv("NBT_MOST_MINOR", minor, 1);
-        snprintf(line, sizeof line, "MOST server 4.%s", minor);
-        log.line(line);
-    }
+    setMinor(log);
     // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
     // else draws), and the size a 6WA-extended gives the navigation when the guidance moves. No Set, no notification request, nothing else is registered
     if (!g_most.addLinkListener(&onLink, NULL) || !g_most.setTap(&onAny, NULL) ||
@@ -310,13 +316,64 @@ void takeIn(bool on) {
     pthread_mutex_unlock(&g_mx);
 }
 
+// what ends both processes: a signal, the stop file, a USB stick, the app switched off, iDrive gone. 0: nothing
+const char* ended(pid_t parent) {
+    if (g_signal) return "a signal";
+    if (exists(kStopFile)) return "the stop file";
+    if (exists(kUsbStop[0]) || exists(kUsbStop[1])) return "disable_nbthud.txt on a USB stick";
+    if (exists(kDisabled) || !exists(kArmed)) return "the app was switched off";
+    return getppid() != parent ? "iDrive went away" : 0;
+}
+
+// nbt_hud --lever
+int leverMain() {
+    dash::ReaderLock one;
+    if (!one.take(RAM3_NBTHUD_LEVER_LOCK)) return 4;
+    const int sink = open("/dev/null", O_WRONLY);
+    if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0) return 3;
+    if (sink != STDOUT_FILENO) close(sink);
+    FileLog log(RAM3_NBTHUD_LEVER_LOG);
+    log.line("asks the gearbox for D, S or M while the HUD shows a forward gear");
+    setMinor(log);
+    unlink(RAM3_NBTHUD_LEVER);
+    static dash::MostLink link("NBTHUD_LEVER");
+    hud::SharedLock lock;
+    hud::LeverReader reader(link, lock, log);
+    const pid_t parent = getppid();
+    long long files = -1;
+    unsigned written = 0;
+    const char* why = 0;
+    while (!why) {
+        const long long now = nowMs();
+        if (files < 0 || now - files >= 500) {
+            files = now;
+            why = ended(parent);
+            if (!why && !exists(NBTHUD_LEVER)) why = "unticked";
+        }
+        char ask[32], want[80];
+        hud::smallFile(RAM3_NBTHUD_LEVER_ASK, ask, sizeof ask);
+        hud::smallFile("/fs/ram3/nbtdash-want", want, sizeof want);
+        const bool wanted = !why && hud::leverAsked(ask, now) && !exists(kHmiDown[0]) && !exists(kHmiDown[1]);
+        reader.step(now, wanted, hud::dashWants(want, now));
+        if (reader.reads() != written && hud::replaceSmall(RAM3_NBTHUD_LEVER, RAM3_NBTHUD_LEVER ".tmp", hud::leverLine(reader.value()))) written = reader.reads();
+        if (!why && reader.over()) why = "given up";
+        usleep(reader.busy() ? 10000 : wanted ? 50000 : 250000);
+    }
+    unlink(RAM3_NBTHUD_LEVER);
+    char line[80];
+    snprintf(line, sizeof line, "end: %s, %u requests, %u values", why, reader.requests(), reader.reads());
+    log.line(line);
+    _exit(0);                           // DSI keeps its callbacks until then
+}
+
 }
 
 int main(int argc, char** argv) {
     hud::Options o;
     std::string why;
     const bool service = argc == 2 && !strcmp(argv[1], "--service");
-    if (!service && !hud::parseOptions(argc, argv, o, why)) { fprintf(stderr, "nbt_hud: %s\n", why.c_str()); return 2; }
+    const bool lever = argc == 2 && !strcmp(argv[1], "--lever");
+    if (!service && !lever && !hud::parseOptions(argc, argv, o, why)) { fprintf(stderr, "nbt_hud: %s\n", why.c_str()); return 2; }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = &onSignal;
@@ -324,6 +381,7 @@ int main(int argc, char** argv) {
     if (sigaction(SIGTERM, &sa, NULL) || sigaction(SIGINT, &sa, NULL)) return 3;
     signal(SIGHUP, SIG_IGN);            // started over SSH: the session may end first
     signal(SIGPIPE, SIG_IGN);
+    if (lever) return leverMain();
     dash::ReaderLock lock;
     if (!lock.take(kLockFile)) { fprintf(stderr, "nbt_hud: already running\n"); return 4; }
     unlink(kStopFile);
@@ -410,7 +468,7 @@ int main(int argc, char** argv) {
     log.line(line);
     app.recognise(stored, service && guard.proven(), service ? &clusterFile : 0);
     const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
-    long long lastFiles = -1, lastGear = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
+    long long lastFiles = -1, lastGear = -1, lastLever = -1, lastAsk = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
     most::LinkState shownLink = most::kDetached;
     hud::World w;
     const char* stopWhy = 0;
@@ -492,6 +550,22 @@ int main(int argc, char** argv) {
             lastGear = now; w.gear = gearNumber(); w.driveMode = driveModeNumber();
             const bool fresh = phoneGuides();
             w.navActive = navSeen.take(fresh, (long long)time(NULL), now);
+        }
+        // D, S or M: what nbt_hud --lever was told, read and asked for only with the checkbox ticked
+        if (listening && (lastLever < 0 || now - lastLever >= 200)) {
+            lastLever = now;
+            w.leverOn = exists(NBTHUD_LEVER);
+            w.letter = 0;
+            if (w.leverOn) {
+                char text[96];
+                hud::smallFile(RAM3_NBTHUD_LEVER, text, sizeof text);
+                w.letter = hud::leverLetter(hud::parseLever(text), now);
+                if (app.wantsLever() && !stopWhy && (lastAsk < 0 || now - lastAsk >= 1000)) {
+                    lastAsk = now;
+                    snprintf(text, sizeof text, "%lld\n", now);
+                    hud::replaceSmall(RAM3_NBTHUD_LEVER_ASK, RAM3_NBTHUD_LEVER_ASK ".tmp", text);
+                }
+            }
         }
         w.stop = stopWhy != 0;
         // a full queue took no more: without room the last rpm would stay in the HUD. Hidden already: those go out

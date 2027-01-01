@@ -40,7 +40,7 @@ enum {
     kSportRailThick = 2,
     kSportTick = 5,
     kSportDigitY = kSportYt + kSportThick + 5,
-    kSportGearY = 41, kSportGearPercent = 57,
+    kSportGearY = 41, kSportGearPercent = 57, kSportLetterPercent = 40,
     kSportLineY = 92, kSportModeY = 99,
     kSportMidX = 92            // the gear's and the mode's middle: below the level part, and COMFORT+ still fits
 };
@@ -226,7 +226,7 @@ inline void pushSportGlyph(std::vector<ColouredShape>& out, uint8_t colour, char
 
 // the whole Sport HUD drawing, ordered by colour so style changes are minimal (3 calls)
 // oneColour: on a cluster whose colours are not known but for 04 the unlit band is a thin line along its lower edge, as the dial's
-inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0, bool oneColour = false) {
+inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0, bool oneColour = false, char letter = 0) {
     const int maxK = maxRpm >= 7500 ? 8 : maxRpm >= 6500 ? 7 : 6;
     std::vector<ColouredShape> out;
     // 1. unlit background track (1 smooth curved outline)
@@ -252,6 +252,10 @@ inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, in
     const int gw = 40 * kSportGearPercent / 100;
     const std::vector<Shape> gs = gearShapes(gear, midX - gw / 2, kSportGearY, kSportGearPercent);
     for (size_t i = 0; i < gs.size(); ++i) pushColoured(out, kSportInkColour, gs[i]);
+    // ... and D, S or M before it, on the same line
+    const int tall = 80 * kSportLetterPercent / 100, wide = 40 * kSportLetterPercent / 100;
+    const std::vector<Shape> ls = gearShapes(letter, midX - gw / 2 - 8 - wide, kSportGearY + 80 * kSportGearPercent / 100 - tall, kSportLetterPercent);
+    for (size_t i = 0; i < ls.size(); ++i) pushColoured(out, kSportInkColour, ls[i]);
     // 6. horizontal divider and live driving mode label (only when driving.mode is known; no static text)
     const char* const label = driveModeLabel(driveMode);
     if (label && label[0]) {

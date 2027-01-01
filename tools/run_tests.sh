@@ -48,8 +48,10 @@ fi
 "$out/test_hud"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hud_cluster.cpp -o "$out/test_hud_cluster"
 "$out/test_hud_cluster"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi tests/test_hud_lever.cpp -o "$out/test_hud_lever"
+"$out/test_hud_lever"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi -c apps/nbt-hud/main.cpp -o "$out/hud_main.o"
-"$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" platform/most-dsi/most/client.cpp \
+"$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" "$out/most_link.o" platform/most-dsi/most/client.cpp \
     platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_hud_most"
 "$CXX" -std=gnu++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Wno-missing-field-initializers -I. \
     tests/test_hud_page_host.cpp -lpthread -o "$out/test_hud_page_host"

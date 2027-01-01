@@ -58,10 +58,13 @@ inline Shape dialHalf(int half, int lit) {
     return s;
 }
 
-// the whole drawing; gear 0: the ring alone
-inline std::vector<Shape> dialShapes(int lit, char gear) {
+// the whole drawing; gear 0: the ring alone. letter: D, S or M below the gear, in the ring's opening
+inline std::vector<Shape> dialShapes(int lit, char gear, char letter = 0) {
     const int w = 40 * kDialGearPercent / 100, h = 80 * kDialGearPercent / 100;
     std::vector<Shape> all = gearShapes(gear, kDialX - w / 2, kDialY - h / 2, kDialGearPercent);
+    enum { kLetterPercent = 28, kLetterY = 89 };
+    const std::vector<Shape> l = gearShapes(letter, kDialX - 20 * kLetterPercent / 100, kLetterY, kLetterPercent);
+    all.insert(all.end(), l.begin(), l.end());
     all.insert(all.begin(), dialHalf(1, lit));
     all.insert(all.begin(), dialHalf(0, lit));
     return all;
