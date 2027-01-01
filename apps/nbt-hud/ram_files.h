@@ -8,10 +8,10 @@
 #endif
 #define NBTHUD_HOME NBTHUD_ROOT "/var/opt/hmi/data/rw/Plugins/NbtHud"
 #define NBTHUD_DRAW NBTHUD_HOME "/draw"          // the HUD rpm is switched on (the page's button, or the installer)
-#define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's HUD settings > Config)
-#define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B, C or D, no file: none (HUD settings > Config)
-#define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (HUD settings > Bar max rpm)
-#define NBTHUD_LEVER NBTHUD_HOME "/lever"        // D, S or M with the gear (HUD settings > Config), off without the file
+#define NBTHUD_BAR_ACK NBTHUD_HOME "/bar-ack"    // the bar with confirmation (the page's Diagnostics)
+#define NBTHUD_GEAR NBTHUD_HOME "/gear"          // the gear in the HUD: A, B, C or D, no file: none (Layout)
+#define NBTHUD_BAR_RPM NBTHUD_HOME "/bar-rpm"    // a full bar's rpm, 6000 to 8000 (Display options > Max rpm)
+#define NBTHUD_LEVER NBTHUD_HOME "/lever"        // D, S or M with the gear (Display options), off without the file
 #define NBTHUD_CLUSTER NBTHUD_HOME "/cluster"    // the cluster as last recognised (cluster.hpp), written by the service
 // left by the installer in place of an older version's draw-proven: this car was drawn on as a 6WA-full before clusters were
 // asked. It proves nothing to the draw guard; it goes once the cluster is known
@@ -38,8 +38,8 @@
 #define RAM3_NBTHUD_LEVER_ASK NBTHUD_ROOT "/fs/ram3/nbthud-lever-ask" // the service wants to know it: when it last did
 #define RAM3_NBTHUD_LEVER_LOG NBTHUD_ROOT "/fs/ram3/nbthud-lever.log"
 #define RAM3_NBTHUD_LEVER_LOCK NBTHUD_ROOT "/fs/ram3/nbthud-lever.lock"
-#define RAM3_NBTHUD_AREA NBTHUD_ROOT "/fs/ram3/nbthud-area"          // and 1, 2, 3 or 4: ticked in HUD settings > Area test
-#define RAM3_NBTHUD_NAV NBTHUD_ROOT "/fs/ram3/nbthud-nav"            // ticked in HUD settings > Navigation log
+#define RAM3_NBTHUD_AREA NBTHUD_ROOT "/fs/ram3/nbthud-area"          // and 1, 2, 3 or 4: ticked in Diagnostics > Area test
+#define RAM3_NBTHUD_NAV NBTHUD_ROOT "/fs/ram3/nbthud-nav"            // ticked in Diagnostics > Navigation log
 #define RAM3_NBTHUD_NAV_LOG NBTHUD_ROOT "/fs/ram3/nbthud-nav.log"
 #define RAM3_NBTHUD_LOG NBTHUD_ROOT "/fs/ram3/nbthud.log"
 #define RAM3_NBTHUD_OUT NBTHUD_ROOT "/fs/ram3/nbthud.out"             // the service's stdout and stderr, cut at 256 KB on each start

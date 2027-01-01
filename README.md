@@ -18,7 +18,7 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.8.0](../../releases/tag/v0.8.0). NBT Dash 0.2.0 and NBT HUD
+> **Status: pre-release.** The current release is [0.8.1](../../releases/tag/v0.8.1). NBT Dash 0.2.0 and NBT HUD
 > 0.5.3 have run in one car, a 2014 X5 30d (F15) with a 6WA-full cluster; what later versions add has not been tried in a car. Other cars,
 > engines and clusters have not been tested. Use it at your own risk.
 
@@ -56,7 +56,7 @@ values and fault codes are made up.
 
 *In the car, engine idling, without a gear.*
 
-**HUD options**, chosen on the page under HUD settings > Config:
+**HUD options**, chosen on the page under Layout:
 
 ![Drawing of the four HUD options: Text with D4 COMFORT on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, both with COMFORT above the rpm, Sport with a bent rev band, the 4 and the driving mode](docs/images/hud-gear-designs.png)
 
@@ -124,8 +124,8 @@ you tick "Remember on this computer" (`~/.nbtdash/password`). The head unit's SS
 The controller's **OPTION** button opens the settings: which values are shown, the version and licences, and a
 Developer page with the reader's log and a head unit reboot.
 
-**NBT HUD** has a checkbox that switches the HUD rpm on and off, and a line with its state. HUD settings, below
-them, has the gear display, the bar's range and which cluster was recognised. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
+**NBT HUD** has a checkbox that switches the HUD rpm on and off, and a line with its state. Below
+them are Layout (the gear display), Display options (D, S or M, the bar's range), Diagnostics (with the recognised cluster) and About. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
 
 **Fault codes on the laptop:** `python installer/nbtdash.py faults` prints the last scan with descriptions. It reads the
 head unit's RAM, so nothing is sent to a control unit.

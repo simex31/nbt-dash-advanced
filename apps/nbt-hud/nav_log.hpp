@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// HUD settings > Navigation log: does the head unit's navigation send the map's speed limit over MOST? It only listens.
+// Diagnostics > Navigation log: does the head unit's navigation send the map's speed limit over MOST? It only listens.
 // A limit is a value that stays for seconds and then takes another one, so each byte of a message is followed by itself
 // and logged once it has held for a while: speeds, counters and positions on the move never do.
 //

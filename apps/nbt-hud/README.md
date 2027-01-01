@@ -35,7 +35,7 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 
 ## Which cluster
 
-Before it draws, NBT HUD asks the instrument cluster what it is. Nothing has to be chosen. **HUD settings** shows the result
+Before it draws, NBT HUD asks the instrument cluster what it is. Nothing has to be chosen. **Diagnostics** shows the result
 in three lines: the cluster, what it looks like, and its HUD.
 
 | Cluster | Looks like | Drawn on | Tried in a car |
@@ -64,25 +64,31 @@ in three lines: the cluster, what it looks like, and its HUD.
 
 ## Options
 
-**HUD settings** is the last entry on the page. A change counts at once and survives an update.
+Four entries below the page's status line. A change counts at once and survives an update, but for the two tests in Diagnostics.
 
-- **Config**: the HUD layout (**No gear** (default), **Text**, **Large**, **Dial**, or **Sport**), **D, S or M with the gear** (see below) and **Bar with confirmation**, only for a HUD
-  whose bar does not move. It shows what is in use now: when the cluster takes the bar only so, it is ticked by itself.
-- **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
+- **Layout**: what the HUD shows beside the rpm: **No gear** (default), **Text**, **Large**, **Dial** or **Sport**.
+- **Display options**
+  - **D, S or M with the gear**: see below.
+  - **Max rpm**: the rpm of a full bar, and of Dial's and Sport's scale: 6000 (default), 7000 or 8000.
+- **Diagnostics**, with the recognised cluster in its last three lines
+  - **Bar with confirmation**, only for a HUD whose bar does not move. It shows what is in use now: when the cluster takes
+    the bar only so, it is ticked by itself.
+  - **Area test**: for a parked car, to test the wide picture surface (15, 16) and probe remaining HUDTerminal handles
+    while the engine speed is shown. The first sends a coloured picture (yellow corners, three white 1s, five colour
+    blocks) into 15 and 16 on Frame 1 (`tx = 0`). The second sends a picture (with 2s) into 15 on **`tx = 3`** using the
+    Frame 3 overlay sequence from nbt-aacp PR 462 (hides Frame 1, 2, 3 and Frame 3's own 0F/12/14, waits 1 s, swaps
+    `16 -> 15` and `01 -> 03`, and shows Frame 1 again underneath; undone on untick). The HUD is empty for that second, then
+    the engine speed goes on under the picture. The third runs a read-only `C04` size scan across handles `01..3F` on
+    `82/00` plus `15` on `82/02`. The log has the sizes, timings and refusals of each.
+    Untick them before a route; a restart of iDrive unticks them too. They do nothing on other clusters than the 6WA-full.
+  - **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
+    listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
+    three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left
+    out. While driving, let a passenger note the time and the new limit at each change of the sign. `save-logs` fetches it.
+    A restart of iDrive unticks it.
 - **About**: version, credits and licences.
-- **Area test**: for a parked car, to test the wide picture surface (15, 16) and probe remaining HUDTerminal handles
-  while the engine speed is shown. The first sends a coloured picture (yellow corners, three white 1s, five colour
-  blocks) into 15 and 16 on Frame 1 (`tx = 0`). The second sends a picture (with 2s) into 15 on **`tx = 3`** using the
-  Frame 3 overlay sequence from nbt-aacp PR 462 (hides Frame 1, 2, 3 and Frame 3's own 0F/12/14, waits 1 s, swaps
-  `16 -> 15` and `01 -> 03`, and shows Frame 1 again underneath; undone on untick). The HUD is empty for that second, then
-  the engine speed goes on under the picture. The third runs a read-only `C04` size scan across handles `01..3F` on
-  `82/00` plus `15` on `82/02`. The log has the sizes, timings and refusals of each.
-  Untick them before a route; a restart of iDrive unticks them too. They do nothing on other clusters than the 6WA-full.
-- **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
-  listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
-  three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left
-  out. While driving, let a passenger note the time and the new limit at each change of the sign. `save-logs` fetches it.
-  A restart of iDrive unticks it.
+
+Before 0.8.1 these were under HUD settings, the layouts and both checkboxes in its Config.
 
 ![Drawing of the four HUD options: Text with D4 COMFORT on a line above the rpm, Large with a big 4 beside the rpm, Dial with the 4 in a round rpm dial, both with COMFORT above the rpm, Sport with a bent rev band, the 4 and the driving mode](../../docs/images/hud-gear-designs.png)
 
@@ -115,7 +121,7 @@ requests to an 8-speed, known from an F36). The letter stands before the gear, i
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
 
-- `--max-rpm N`: a full bar, while nothing is chosen under Bar max rpm.
+- `--max-rpm N`: a full bar, while nothing is chosen under Max rpm.
 - `--get-rpm`: ask for the engine speed when it has not come by itself for 30 s (a read-only Get, at most 3).
 - `--guidance-active`: also tell the cluster "route guidance active" while drawing. Try it only if the HUD stays empty.
 
@@ -171,7 +177,7 @@ before the first command, and `draw-proven` after 2 minutes of drawing. If the h
 that, the HUD rpm is off at the next start; switch it on again for one more try. Large (B), Dial (C) and Sport (D)
 each have a guard of their own that works the same way (`gear-`, `dial-` and `sport-attempt`). If `draw-attempt` cannot be written, nothing is drawn and the HUD rpm is switched off.
 
-**Dial (C) and Sport (D).** Dial has 12 segments and Sport has 20 fill steps up to Bar max rpm. Both are redrawn only
+**Dial (C) and Sport (D).** Dial has 12 segments and Sport has 20 fill steps up to Max rpm. Both are redrawn only
 when the step or the gear changes and the send queue is empty: Dial up to about twice a second, Sport about once. If the cluster refuses their
 shapes twice, BMW's bar (and rpm text for Sport) comes back until the HUD rpm is switched off and on again, or the next
 start.
@@ -220,9 +226,9 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 | `cluster.hpp`, `cluster_store.hpp` | which cluster this is, its fields, and the file that keeps it |
 | `lever.hpp`, `lever_main.hpp` | D, S or M from the gearbox |
 | `draw_guard.hpp` | the draw guard |
-| `area_test.hpp` | what HUD settings > Area test draws |
+| `area_test.hpp` | what Diagnostics > Area test draws |
 | `picture.hpp` | a picture in the cluster's format, and the one Area test 1 sends |
-| `nav_log.hpp` | what HUD settings > Navigation log writes down |
+| `nav_log.hpp` | what Diagnostics > Navigation log writes down |
 | `main.cpp` | the service on the head unit: MOST client, threads, files and log |
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |
 | `codes.hpp`, `ram_files.h` | status codes and file names both parts share |

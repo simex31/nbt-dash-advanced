@@ -45,7 +45,7 @@ struct World {
     bool hmiDown;         // iDrive is restarting (BimmerConnect Lite's marker)
     int gear;             // iDrive's driving.gear (gear.hpp), 0 not known
     int driveMode;        // iDrive's driving.mode (sport.hpp), 0 not known
-    bool leverOn;         // HUD settings > Config: D, S or M with the gear
+    bool leverOn;         // Display options: D, S or M with the gear
     char letter;          // what the gearbox says (lever.hpp), 0 not known
     bool stop;            // the stop file, a USB disable file, a signal or the time limit
     bool listening;       // messages are taken in; the installed service takes none while the HUD rpm is off
@@ -69,8 +69,8 @@ struct Options {
     bool guidanceActive;  // also tell the cluster "route guidance active" while drawing, as BimmerConnect Lite's
                           // guidance-active option does for a 6WA that shows nothing without it
     bool getRpm;          // ask for EngineSpeed2 (a read-only Get) when 30 s pass without hearing it
-    bool barAck;          // the bar with a confirmation, as before (HUD settings > Config): nbt_cluster hears these and waits 20 s
-    char gear;            // HUD settings > Config: 0 none, 'A' Text, 'B' Large, 'C' Dial, 'D' Sport
+    bool barAck;          // the bar with a confirmation, as before (Diagnostics): nbt_cluster hears these and waits 20 s
+    char gear;            // Layout: 0 none, 'A' Text, 'B' Large, 'C' Dial, 'D' Sport
     int maxRpm;           // a full bar
     int minutes;          // the program ends by itself after this (1..240)
     Options() : draw(false), guidanceActive(false), getRpm(false), barAck(false), gear(0), maxRpm(kBarRpmDefault), minutes(30) {}
@@ -393,7 +393,7 @@ public:
             barErrorSaid_ = true;
             char line[140];
             snprintf(line, sizeof line, "cluster error %X for our %03X without confirmation: %02X %02X %02X %02X (try "
-                     "HUD settings > Config)", m.op, m.fkt, byteAt(m, 0), byteAt(m, 1), byteAt(m, 2), byteAt(m, 3));
+                     "Diagnostics)", m.op, m.fkt, byteAt(m, 0), byteAt(m, 1), byteAt(m, 2), byteAt(m, 3));
             log.line(line);
             return;
         }
@@ -506,7 +506,7 @@ public:
     unsigned shapeErrors() const { return shapeErrors_; }   // our polygons and swaps the cluster refused
     unsigned shapeAcks() const { return shapeAcks_; }       // and those it confirmed
     unsigned foreign() const { return foreign_; }
-    // HUD settings > Area test (area_test.hpp)
+    // Diagnostics > Area test (area_test.hpp)
     enum { kStateWord = 0xC01, kHudOnBit = 0x4000, kImageGetSize = 0xC04, kAddPicture = 0xC05 };
     bool hudOff() const { return hudPower_ == 0; }
     // the last n commands never went out: an answer to one like them is somebody else's
@@ -890,14 +890,14 @@ public:
     bool shown() const { return shown_; }      // our fields stand in the HUD: a stop still has to hide them
     bool guardFailed() const { return refused_; }   // the draw guard's mark could not be written: nothing is drawn
 
-    // the checkbox in HUD settings > Config (its file, read as the draw file): the bar with or without confirmation
+    // the checkbox in Diagnostics (its file, read as the draw file): the bar with or without confirmation
     void setBarAck(bool on) {
         if (on == o_.barAck) return;
         o_.barAck = on;
-        log_.line(on ? "bar: with confirmation (HUD settings > Config)" : "bar: without confirmation");
+        log_.line(on ? "bar: with confirmation (Diagnostics)" : "bar: without confirmation");
     }
 
-    // HUD settings > Config: the HUD style; > Bar max rpm: a full bar's rpm
+    // Layout: the HUD style; Display options > Max rpm: a full bar's rpm
     void setGear(char design) {
         if (design == o_.gear) return;
         o_.gear = design;
@@ -911,7 +911,7 @@ public:
         char line[48]; snprintf(line, sizeof line, "full bar at %d rpm", rpm); log_.line(line);
     }
 
-    // HUD settings > Area test: one of its three checkboxes (area_test.hpp)
+    // Diagnostics > Area test: one of its three checkboxes (area_test.hpp)
     void setTest(int i, bool on) {
         if (i < 0 || i >= kTestCount || on == test_[i].on) return;
         test_[i].on = on;
@@ -1476,7 +1476,7 @@ private:
         else snprintf(line, sizeof line, "driving mode ? (driving.mode %d)", mode);
         log_.line(line);
     }
-    // the bar and the shapes ask for a confirmation: chosen in HUD settings > Config, or the cluster takes them only so.
+    // the bar and the shapes ask for a confirmation: chosen in Diagnostics, or the cluster takes them only so.
     // A change sends both once more: what went out the other way may never have been drawn
     void chooseForm() {
         const bool now = o_.barAck || term_.startsRefused() || !cluster_.startsTried();
@@ -1826,7 +1826,7 @@ private:
     long long refusedMs_;
     bool sportTextHidden_;                          // Sport emptied the dist/unit texts
     struct Test { bool on, asked, drawn, summed; long long ms; };
-    Test test_[kTestCount];                         // HUD settings > Area test
+    Test test_[kTestCount];                         // Diagnostics > Area test
     long long wideHiddenMs_;                        // when 15/16 was last hidden, -1 never
     unsigned scanNext_;                             // next handle for area test 3
     bool scanHudSent_;                              // 82/02 probe sent

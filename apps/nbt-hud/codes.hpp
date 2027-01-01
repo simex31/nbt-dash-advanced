@@ -9,7 +9,7 @@ enum Code {
     kCodeRpmStale, kCodeRefused, kCodeNoLink, kCodeStopped, kCodeHmiDown, kCodeNoAnswer, kCodeHudOff,
     kCodeAsking, kCodeNoCluster, kCodeNoHud, kCodeNotSaved, kCodeInCluster, kCodeCount
 };
-// the cluster, as cluster=N asked=N hud=N in the same line, for HUD settings: its type (cluster.hpp finds it), whether it was
+// the cluster, as cluster=N asked=N hud=N in the same line, for Diagnostics: its type (cluster.hpp finds it), whether it was
 // asked in this start, and what is known of its HUD
 enum ClusterType {
     kClusterUnknown = 0,
@@ -25,7 +25,7 @@ enum ClusterType {
 inline bool hasHud(ClusterType t) { return t == k6waFull || t == k6waFullOther || t == k6waExtended || t == k6wb; }
 enum Asked { kAskedNot = 0, kAskedNow, kAskedKnown, kAskedNoAnswer };
 enum HudSeen { kHudNotSaid = 0, kHudOn, kHudOff, kHudNone, kHudInCluster };   // in the cluster: the guidance's place, not the HUD
-// the bar's and the drawn gear's confirmation, as confirm=N, for HUD settings > Config
+// the bar's and the drawn gear's confirmation, as confirm=N, for Diagnostics
 enum Confirm { kConfirmOff = 0, kConfirmChosen, kConfirmNeeded };   // needed: the cluster refused them without it
 }
 #endif

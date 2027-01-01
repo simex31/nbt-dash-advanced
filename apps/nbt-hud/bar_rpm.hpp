@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The rpm of a full bar in the HUD, chosen in HUD settings > Bar max rpm: the page writes the number into
+// The rpm of a full bar in the HUD, chosen in Display options > Max rpm: the page writes the number into
 // its file, the service reads it. Shared by both, so neither offers or takes a number the other does not know.
 #ifndef APPS_NBT_HUD_BAR_RPM_HPP
 #define APPS_NBT_HUD_BAR_RPM_HPP

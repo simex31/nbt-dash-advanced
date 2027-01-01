@@ -3,6 +3,19 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.8.1 - 2027-01-01
+
+NBT HUD's menu in a new order. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- HUD settings and its Config are gone. The page now has four entries: Layout, Display options, Diagnostics and About
+- Layout: No gear, Text, Large, Dial or Sport, one level higher than before
+- Display options: D, S or M with the gear, and Max rpm, which was Bar max rpm
+- Diagnostics: Bar with confirmation, Area test, Navigation log and which cluster was recognised
+- What was chosen before the update stays chosen
+- The cluster's lines say "Stopped" for a stopped service, no longer "Service not running"
+
 ## 0.8.0 - 2027-01-01
 
 NBT HUD asks which instrument cluster the car has, and draws on the head-up displays of three kinds. Tested on a PC only: the

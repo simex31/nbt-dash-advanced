@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A picture for the cluster (ImageAddBitmap, 0xC05) and the test patterns for HUD settings > Area test.
+// A picture for the cluster (ImageAddBitmap, 0xC05) and the test patterns for Diagnostics > Area test.
 //
 // The areas 15 and 16 confirm shapes and show none of them (F15, 2026-12-30); a picture is seen there on an F10
 // (nbt-aacp, PR 462) and on an F15 with an NBT Evo (LeongKY's HUD-Plus guide). What is known of the format:

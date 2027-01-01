@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // nbt-hud's iDrive page as a screen of the wrapper page platform (platform/wrapper-page): a list page as BMW's own,
 // with a checkbox for the HUD rpm and a line with what the service nbt_hud is doing (its status line's code). Below
-// them: HUD settings, with Config (checkboxes for the gear and the bar's confirmation), Bar max rpm, About and, as lines
-// of its own, which cluster the service recognised. Once the HUD rpm is on, from 5 s after iDrive created the page and shown or not, it also passes iDrive's
+// them: Layout, Display options (D, S or M; Max rpm), Diagnostics (the bar's confirmation, Area test, Navigation log and,
+// as lines of its own, which cluster the service recognised) and About. Once the HUD rpm is on, from 5 s after iDrive created the page and shown or not, it also passes iDrive's
 // driving.gear on to the service and keeps iDrive subscribed to the engine speed, which the service hears on MOST.
 //
 // Resource rules, as NBT Dash's page (apps/nbt-dash/page/dash.hpp): no heap, the status line opened, read (at most
-// 319 bytes) and closed in one go every 500 ms and only while the page is shown (Config reads it when opened or
-// pressed and for 6 s after, HUD settings when opened and for a minute after), a switch file written only on a press of its button or checkbox. The page does not
+// 319 bytes) and closed in one go every 500 ms and only while the page is shown (Diagnostics reads it
+// when opened or pressed and for a minute after), a switch file written only on a press of its button or checkbox. The page does not
 // start or stop the service: the plugin's entry starts it once per boot.
 #ifndef APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
 #define APPS_NBT_HUD_PAGE_HUD_SCREEN_HPP
@@ -41,8 +41,7 @@
 #define NBTHUD_PAGE_GEAR_NOW RAM3_NBTHUD_GEAR
 #define NBTHUD_PAGE_MODE_NOW RAM3_NBTHUD_MODE
 #define NBTHUD_PAGE_GEAR_AFTER_MS 5000
-#define NBTHUD_PAGE_CONFIRM_MS 1000
-#define NBTHUD_PAGE_CLUSTER_MS 1000
+#define NBTHUD_PAGE_LOOK_MS 1000
 #define NBTHUD_PAGE_GEAR_ASK_MS 2000
 #endif
 #ifndef NBTHUD_PAGE_HOME
@@ -56,17 +55,17 @@ public:
     enum { read_every_ms = 500, stale_ms = 6000, status_size = 320 };
 
     HudScreen() : code_(hud::kCodeNotRunning), on_(false), read_ms_(0), changed_ms_(0), dirty_(true), options_(run, this),
-                  gearClock_(gearDue, this), confirmClock_(confirmDue, this), clusterClock_(clusterDue, this),
-                  confirmLooks_(0), confirmSame_(0), clusterLooks_(0), clusterSame_(0),
-                  gear_(-1), mode_(-1), gearAsked_(false), gearAsks_(0), modeAsks_(0) { last_[0] = 0; confirmLast_[0] = 0; clusterLast_[0] = 0; }
+                  gearClock_(gearDue, this), lookClock_(lookDue, this), looks_(0), lookSame_(0),
+                  gear_(-1), mode_(-1), gearAsked_(false), gearAsks_(0), modeAsks_(0) { last_[0] = 0; lookLast_[0] = 0; }
 
-    // HUD settings > Config, Bar max rpm and About (panel/layout.py option_pages): filled each time they come into view, on the page's
+    // the pages below the main one (panel/layout.py option_pages): filled each time they come into view, on the page's
     // dispatcher (platform/idrive/option_pages.hpp)
     void attach(bmw::PluginApp& page) {
         options_.attach(page);
-        options_.onShown(hud_page::OptionIds::settings, kCluster);
+        options_.onShown(hud_page::OptionIds::diagnostics, kDiagnostics);
         options_.onShown(hud_page::OptionIds::about, kAbout);
-        options_.onShown(hud_page::OptionIds::config, kConfig);
+        options_.onShown(hud_page::OptionIds::layout, kLayout);
+        options_.onShown(hud_page::OptionIds::display, kDisplay);
         options_.onAction(hud_page::OptionIds::gear_none, kGearNone);
         options_.onAction(hud_page::OptionIds::gear_a, kGearA);
         options_.onAction(hud_page::OptionIds::gear_b, kGearB);
@@ -92,7 +91,7 @@ public:
     // starts the process that asks the gearbox (entry.cpp); none in the PC tests but their own. One that runs already stays alone
     typedef void (*Start)();
     static Start& leverStart() { static Start start = 0; return start; }
-    void detach() { gearClock_.close(); confirmClock_.close(); clusterClock_.close(); options_.close(); }
+    void detach() { gearClock_.close(); lookClock_.close(); options_.close(); }
     const page_runtime::OptionPages& options() const { return options_; }
 
     // no pictures: the page's rows are iDrive's own, filled by the job kMain
@@ -173,17 +172,16 @@ public:
         return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 
-    // the two lines below Config's checkboxes; iDrive cuts a line after about 46 characters
+    // the two lines below Bar with confirmation; iDrive cuts a line after about 46 characters
     static const char* const* confirmLines(int confirm) {
-        static const char* const lines[][hud_page::OptionIds::config_lines] = {
+        static const char* const lines[][hud_page::OptionIds::confirm_lines] = {
             {"Off. Comes on by itself if the HUD needs it.", "Tick it only if the bar does not move."},
             {"On, as chosen here. Phone arrows can be late.", "Unticked, it comes on by itself if needed."},
             {"On by itself: this HUD takes the bar only so.", "Phone arrows can then come 20 s late."}};
         return lines[confirm >= 0 && confirm <= hud::kConfirmNeeded ? confirm : 0];
     }
 
-    // the lines below HUD settings' entries: which cluster, what it looks like, and its HUD. Short, as words(): beside the page's
-    // menu there is no more room
+    // the lines below Diagnostics' entries: which cluster, what it looks like, and its HUD. Short, as words()
     typedef const char* ClusterLines[hud_page::OptionIds::cluster_lines];
     static void clusterLines(int cluster, int asked, int hud, ClusterLines& lines) {
         static const char* const names[hud::kClusterTypes] = {
@@ -212,9 +210,9 @@ public:
     bool on() const { return on_; }
 
 private:
-    enum { kConfirmLooks = 6, kClusterLooks = 60, kGearQuickAsks = 15, kGearAsks = 60 };
-    enum Job { kMain, kAbout, kConfig, kGearNone, kGearA, kGearB, kGearC, kGearD, kBarAck, kConfirmAgain, kSubscribe, kGearAsk,
-               kLever, kCluster, kClusterAgain, kBarRpm,
+    enum { kLooks = 60, kLooksStale = 6, kGearQuickAsks = 15, kGearAsks = 60 };
+    enum Job { kMain, kAbout, kSubscribe, kGearAsk, kDiagnostics, kBarAck, kLookAgain, kDisplay, kLever,
+               kLayout, kGearNone, kGearA, kGearB, kGearC, kGearD, kBarRpm,
                kBarRpmPick, kBarRpmPickEnd = kBarRpmPick + hud::kBarRpmCount,
                kAreas, kAreaPick, kAreaPickEnd = kAreaPick + hud_page::OptionIds::area_count,
                kNav = kAreaPickEnd, kNavPick };
@@ -244,12 +242,10 @@ private:
     char last_[status_size];
     bool dirty_;               // the rows must be written again; only the dispatcher uses it, as code_
     page_runtime::OptionPages options_;
-    page_runtime::Wakeup gearClock_, confirmClock_, clusterClock_;
-    // only the dispatcher uses these: looks at the confirmation still to come, and how many found the same status line
-    unsigned confirmLooks_, confirmSame_;
-    char confirmLast_[status_size];
-    unsigned clusterLooks_, clusterSame_;   // the same for the cluster's lines
-    char clusterLast_[status_size];
+    page_runtime::Wakeup gearClock_, lookClock_;
+    // only the dispatcher uses these: Diagnostics' looks still to come, and how many found the same status line
+    unsigned looks_, lookSame_;
+    char lookLast_[status_size];
     volatile int gear_;        // the last driving.gear, written by iDrive's delivery only
     volatile int mode_;        // the last driving.mode, written by iDrive's delivery only
     bool gearAsked_;           // subscribed; written on the dispatcher, before gearClock_ is armed again
@@ -364,13 +360,14 @@ private:
         bmw::PluginApp& page = *static_cast<HudScreen*>(owner)->options_.page();
         if (job == unsigned(kMain)) static_cast<HudScreen*>(owner)->rows(page);
         else if (job == unsigned(kAbout)) about(page);
-        else if (job == unsigned(kCluster) || job == unsigned(kClusterAgain)) static_cast<HudScreen*>(owner)->cluster(page, job == unsigned(kCluster));
         else if (job == unsigned(kSubscribe)) static_cast<HudScreen*>(owner)->subscribe(page);
         else if (job == unsigned(kGearAsk)) static_cast<HudScreen*>(owner)->askGear(page);
         else if (job >= unsigned(kNav)) nav(page, job);
         else if (job >= unsigned(kAreas)) areas(page, job);
         else if (job >= unsigned(kBarRpm)) barRpm(page, job);
-        else static_cast<HudScreen*>(owner)->config(page, job);
+        else if (job >= unsigned(kLayout)) layout(page, job);
+        else if (job >= unsigned(kDisplay)) display(page, job);
+        else static_cast<HudScreen*>(owner)->diagnostics(page, job);
     }
 
     // the page's own rows; what iDrive did not take is written again at the next look at the status line
@@ -380,78 +377,75 @@ private:
         if (!tick || !line) dirty_ = true;
     }
 
-    // HUD settings > Config. The service reads the files twice a second: no restart needed
-    void config(bmw::PluginApp& page, unsigned job) {
+    // Layout: always one of No gear, Text (A), Large (B), Dial (C) and Sport (D) ticked, as Max rpm. No gear is no file.
+    // The service reads the files twice a second: no restart needed
+    static void layout(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
-        if (job == unsigned(kConfirmAgain)) { ++confirmSame_; confirmation(page); return; }
-        // pressed while the cluster takes nothing else: it stays on, and the choice as it was
-        if (job == unsigned(kBarAck) && !confirmNeeded()) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
-        // always one of No gear, Text (A), Large (B), Dial (C) and Sport (D) ticked, as Bar max rpm. No gear is no file
         if (job == unsigned(kGearNone)) unlink(NBTHUD_PAGE_GEAR);
         if (job == unsigned(kGearA) || job == unsigned(kGearB) || job == unsigned(kGearC) || job == unsigned(kGearD)) {
             const char design = job == unsigned(kGearA) ? 'A' : job == unsigned(kGearB) ? 'B' : job == unsigned(kGearC) ? 'C' : 'D';
             if (gearDesign() != design)
                 choose(NBTHUD_PAGE_GEAR, NBTHUD_PAGE_GEAR ".tmp", design == 'A' ? "A\n" : design == 'B' ? "B\n" : design == 'C' ? "C\n" : "D\n");
         }
-        // D, S or M: nothing asks the gearbox before this is ticked
-        if (job == unsigned(kLever) && turn(NBTHUD_PAGE_LEVER, access(NBTHUD_PAGE_LEVER, F_OK) == 0) && leverStart()) leverStart()();
-        page.updateModel(Ids::lever_tick, access(NBTHUD_PAGE_LEVER, F_OK) == 0);
         const char design = gearDesign();
         page.updateModel(Ids::gear_none_tick, design == 0);
         page.updateModel(Ids::gear_a_tick, design == 'A');
         page.updateModel(Ids::gear_b_tick, design == 'B');
         page.updateModel(Ids::gear_c_tick, design == 'C');
         page.updateModel(Ids::gear_d_tick, design == 'D');
-        confirmLooks_ = kConfirmLooks;
-        confirmation(page);
     }
+
+    // Display options: D, S or M. Nothing asks the gearbox before this is ticked
+    static void display(bmw::PluginApp& page, unsigned job) {
+        if (job == unsigned(kLever) && turn(NBTHUD_PAGE_LEVER, access(NBTHUD_PAGE_LEVER, F_OK) == 0) && leverStart()) leverStart()();
+        page.updateModel(hud_page::OptionIds::lever_tick, access(NBTHUD_PAGE_LEVER, F_OK) == 0);
+    }
+
+    // Diagnostics: the bar's confirmation and which cluster the service recognised, both from its status line, read
+    // afresh. Both can change while the page is open, and no tick of the page comes then: so it is looked at again once
+    // a second for a minute after the page was opened or the checkbox pressed. A line that 6 looks found unchanged is a
+    // service gone (it writes a new one every 2 s)
+    void diagnostics(bmw::PluginApp& page, unsigned job) {
+        char text[status_size] = {0};
+        if (!page_runtime::first_line(NBTHUD_PAGE_STATUS, text, sizeof text) || strncmp(text, "code=", 5)) text[0] = 0;
+        if (strcmp(text, lookLast_)) { memcpy(lookLast_, text, sizeof lookLast_); lookSame_ = 0; }
+        else if (job == unsigned(kLookAgain)) ++lookSame_;
+        if (lookSame_ >= unsigned(kLooksStale) && atoi(text + (text[0] ? 5 : 0)) != hud::kCodeStopped) text[0] = 0;
+        if (job != unsigned(kLookAgain)) looks_ = kLooks;
+        confirmation(page, text, job == unsigned(kBarAck));
+        cluster(page, text);
+        if (looks_) { --looks_; lookClock_.arm(NBTHUD_PAGE_LOOK_MS, 0); }
+    }
+    static void lookDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kLookAgain); }
+
     // the checkbox shows what the service does now, not only what was chosen: it changes to "with confirmation" by itself
-    // when the cluster refuses the bar or a shape without it. That takes it up to some seconds after a press here (the bar
-    // unticked, another gear), and no tick of the page comes while Config is open: so it is looked at again a few times
-    void confirmation(bmw::PluginApp& page) {
+    // when the cluster refuses the bar or a shape without it, up to some seconds after a press here or on Layout.
+    // text: the status line, empty when there is none. A stopped service's says nothing
+    static void confirmation(bmw::PluginApp& page, const char* text, bool pressed) {
         typedef hud_page::OptionIds Ids;
-        const bool needed = confirmNeeded(), chosen = access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0;
+        const int code = text[0] ? atoi(text + 5) : hud::kCodeNotRunning;
+        const char* const at = code == hud::kCodeNotRunning || code == hud::kCodeStopped ? 0 : strstr(text, " confirm=");
+        const bool needed = at && atoi(at + 9) == hud::kConfirmNeeded;
+        // pressed while the cluster takes nothing else: it stays on, and the choice as it was
+        if (pressed && !needed) turn(NBTHUD_PAGE_BAR_ACK, access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0);
+        const bool chosen = access(NBTHUD_PAGE_BAR_ACK, F_OK) == 0;
         page.updateModel(Ids::bar_ack_tick, needed || chosen);
         const char* const* const lines = confirmLines(needed ? hud::kConfirmNeeded : chosen ? hud::kConfirmChosen : hud::kConfirmOff);
-        for (unsigned i = 0; i < unsigned(Ids::config_lines); ++i) page.updateModel(Ids::config_line + i, lines[i]);
-        if (confirmLooks_) { --confirmLooks_; confirmClock_.arm(NBTHUD_PAGE_CONFIRM_MS, 0); }
-    }
-    static void confirmDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kConfirmAgain); }
-    // the service's word for it (codes.hpp), read afresh: code_ stands still while Config is open. A stopped service's line
-    // says nothing, nor does one that 4 looks a second apart found unchanged (the service writes a new one every 2 s)
-    bool confirmNeeded() {
-        char text[status_size];
-        if (!page_runtime::first_line(NBTHUD_PAGE_STATUS, text, sizeof text) || strncmp(text, "code=", 5)) return false;
-        if (strcmp(text, confirmLast_)) { memcpy(confirmLast_, text, sizeof confirmLast_); confirmSame_ = 0; }
-        const int code = atoi(text + 5);
-        if (code == hud::kCodeNotRunning || code == hud::kCodeStopped || confirmSame_ >= 4) return false;
-        const char* const at = strstr(text, " confirm=");
-        return at && atoi(at + 9) == hud::kConfirmNeeded;
+        for (unsigned i = 0; i < unsigned(Ids::confirm_lines); ++i) page.updateModel(Ids::confirm_line + i, lines[i]);
     }
 
-    // HUD settings itself: which cluster the service recognised, from its status line. The recognition can end while the menu is
-    // open, and no tick of the page comes then: looked at again once a second for a minute. A line that stands still is a
-    // service gone, as in confirmNeeded()
-    void cluster(bmw::PluginApp& page, bool opened) {
+    static void cluster(bmw::PluginApp& page, const char* text) {
         typedef hud_page::OptionIds Ids;
-        char text[status_size];
-        const bool there = page_runtime::first_line(NBTHUD_PAGE_STATUS, text, sizeof text) && !strncmp(text, "code=", 5);
-        const bool same = there && !strcmp(text, clusterLast_);
-        if (opened) { clusterLooks_ = kClusterLooks; clusterSame_ = 0; }
-        else clusterSame_ = same ? clusterSame_ + 1 : 0;
-        if (there) memcpy(clusterLast_, text, sizeof clusterLast_); else clusterLast_[0] = 0;
         ClusterLines lines = {"Service not running", "", ""};
-        const char* const at = there ? strstr(text, " cluster=") : 0;
+        const bool stopped = text[0] && atoi(text + 5) == hud::kCodeStopped;
+        const char* const at = stopped ? 0 : strstr(text, " cluster=");
         int type = 0, asked = 0, hud = 0;
-        if (at && atoi(text + 5) != hud::kCodeStopped && clusterSame_ < 6 &&
-            sscanf(at, " cluster=%d asked=%d hud=%d", &type, &asked, &hud) == 3) clusterLines(type, asked, hud, lines);
-        else if (there && !at && clusterSame_ < 6) lines[0] = words(atoi(text + 5));     // starting, or stopped
+        if (at && sscanf(at, " cluster=%d asked=%d hud=%d", &type, &asked, &hud) == 3) clusterLines(type, asked, hud, lines);
+        else if (text[0] && !at) lines[0] = words(atoi(text + 5));     // starting, or stopped
         for (unsigned i = 0; i < unsigned(Ids::cluster_lines); ++i) page.updateModel(Ids::cluster_line + i, lines[i]);
-        if (clusterLooks_) { --clusterLooks_; clusterClock_.arm(NBTHUD_PAGE_CLUSTER_MS, 0); }
     }
-    static void clusterDue(void* owner, unsigned) { static_cast<HudScreen*>(owner)->options_.ask(kClusterAgain); }
 
-    // HUD settings > Bar max rpm: always one of them ticked. Ticking another takes its place; pressing the ticked one
+    // Display options > Max rpm: always one of them ticked. Ticking another takes its place; pressing the ticked one
     // keeps it
     static void barRpm(bmw::PluginApp& page, unsigned job) {
         if (job >= unsigned(kBarRpmPick)) {
@@ -466,7 +460,7 @@ private:
             page.updateModel(hud_page::OptionIds::bar_rpm_tick + i, hud::barRpmAt(i) == now);
     }
 
-    // HUD settings > Area test (area_test.hpp): any of them ticked, each a RAM file
+    // Diagnostics > Area test (area_test.hpp): any of them ticked, each a RAM file
     static void areas(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
         if (job >= unsigned(kAreaPick)) {
@@ -481,7 +475,7 @@ private:
         for (unsigned i = 0; i < unsigned(Ids::area_lines); ++i) page.updateModel(Ids::area_line + i, lines[i]);
     }
 
-    // HUD settings > Navigation log (nav_log.hpp): a RAM file too
+    // Diagnostics > Navigation log (nav_log.hpp): a RAM file too
     static void nav(bmw::PluginApp& page, unsigned job) {
         typedef hud_page::OptionIds Ids;
         if (job == unsigned(kNavPick)) turn(NBTHUD_PAGE_NAV, access(NBTHUD_PAGE_NAV, F_OK) == 0);
@@ -497,7 +491,7 @@ private:
         return page_runtime::first_line(NBTHUD_PAGE_GEAR, text, sizeof text) && text[0] >= 'A' && text[0] <= 'D' ? text[0] : 0;
     }
 
-    // HUD settings > About, under the title "About NBT HUD": one thing a line, each within the 46 characters iDrive shows
+    // About, under the title "About NBT HUD": one thing a line, each within the 46 characters iDrive shows
     static void about(bmw::PluginApp& page) {
         char version[160];
         page_runtime::version_line(NBTHUD_PAGE_HOME "/version", NBTHUD_PAGE_HOME "/build-id", version, sizeof version);

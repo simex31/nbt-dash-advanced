@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// D, S or M for the HUD, asked of the gearbox (HUD settings > Config, off at first).
+// D, S or M for the HUD, asked of the gearbox (Display options, off at first).
 //
 // iDrive only has the gear (gear.hpp), so an 8-speed's unit 18 is asked for two identifiers through the head unit's diagnostic
 // tunnel, the one NBT Dash reads through (core/tunnel.hpp). Both, and their values, are known from an F36 (docs/FINDINGS.md, D, S

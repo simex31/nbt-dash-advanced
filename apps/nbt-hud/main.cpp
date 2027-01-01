@@ -108,7 +108,7 @@ void keep(const most::View& m) {
 }
 void onMessage(const most::View& m, void*) { keep(m); }
 
-// HUD settings > Navigation log: every message that reaches us, cut, in a ring of its own, so none of the rpm's are lost
+// Diagnostics > Navigation log: every message that reaches us, cut, in a ring of its own, so none of the rpm's are lost
 hud::Heard g_heard[kRing];
 unsigned g_heardHead = 0, g_heardCount = 0, g_heardLost = 0;
 bool g_hear = false;

@@ -83,7 +83,7 @@ class Both(unittest.TestCase):
         self.assertEqual(Path(self.hud.home, "draw").read_bytes(), b"1\n")
         self.act("install", self.hud_car, self.hud_build)           # an update keeps the switch as it was
         self.assertTrue(Path(self.hud.home, "draw").exists())
-        Path(self.hud.home, "bar-ack").write_text("1\n")              # HUD settings > Config: kept too
+        Path(self.hud.home, "bar-ack").write_text("1\n")              # Diagnostics: kept too
         Path(self.hud.home, "bar-rpm").write_text("6000\n")
         self.assertFalse(Path(self.hud.home, "lever").exists())       # D, S or M: off after an install, kept once ticked
         Path(self.hud.home, "lever").write_text("1\n")

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// HUD settings > Area test: parked-car probes of the colour HUD's wide bitmap surface (15/16) and remaining
+// Diagnostics > Area test: parked-car probes of the colour HUD's wide bitmap surface (15/16) and remaining
 // HUDTerminal handles.
 //   1: 286 x 150 coloured picture in 15 and 16 on Frame 1 (tx = 0, texts stay beside it)
 //   2: 286 x 150 coloured picture in 15 on Frame 3 (PR 462 overlay sequence: hide 01/02/03/0F/12/14/15/16, C05 on

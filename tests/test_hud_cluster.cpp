@@ -298,7 +298,7 @@ void lateAndSilent() {
         CHECK(car.commands() == 0);
         car.drive(a, 200000);
         CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeNoAnswer && car.text(0x10) == "810" && car.sent.back().tx == 0);
-        CHECK(a.clusterShown() == hud::k6waFull && a.asked() == hud::kAskedNoAnswer);      // HUD settings must not say that nothing is drawn
+        CHECK(a.clusterShown() == hud::k6waFull && a.asked() == hud::kAskedNoAnswer);      // Diagnostics must not say that nothing is drawn
     }
 }
 

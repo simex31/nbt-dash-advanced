@@ -13,8 +13,7 @@
 #define NBTHUD_PAGE_GEAR_NOW "gear-now"
 #define NBTHUD_PAGE_MODE_NOW "mode-now"
 #define NBTHUD_PAGE_GEAR_AFTER_MS 10
-#define NBTHUD_PAGE_CONFIRM_MS 10
-#define NBTHUD_PAGE_CLUSTER_MS 10
+#define NBTHUD_PAGE_LOOK_MS 10
 #define NBTHUD_PAGE_GEAR_ASK_MS 10
 #define NBTHUD_PAGE_HOME "."
 #include "platform/wrapper-page/test_hmi_host.hpp"
@@ -80,7 +79,7 @@ static void modeIs(const unsigned short* json, const char* file) {
     assert(f && fgets(text, sizeof text, f) && !fclose(f) && !strcmp(text, file));
 }
 
-// the one rpm ticked in HUD settings > Bar max rpm, or 0 when it is not exactly one
+// the one rpm ticked in Display options > Max rpm, or 0 when it is not exactly one
 static int barTicked() {
     int rpm = 0, ticks = 0;
     for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i)
@@ -88,7 +87,7 @@ static int barTicked() {
     return ticks == 1 ? rpm : 0;
 }
 
-// the one gear entry ticked in HUD settings > Config: 'N' for No gear, or 0 when it is not exactly one
+// the one entry ticked in Layout: 'N' for No gear, or 0 when it is not exactly one
 static char gearTicked() {
     typedef hud_page::OptionIds Ids;
     static const unsigned ticks[] = {Ids::gear_none_tick, Ids::gear_a_tick, Ids::gear_b_tick, Ids::gear_c_tick, Ids::gear_d_tick};
@@ -96,6 +95,16 @@ static char gearTicked() {
     int count = 0;
     for (unsigned i = 0; i < 5; ++i) if (bmw::model_bools[ticks[i]]) { which = "NABCD"[i]; ++count; }
     return count == 1 ? which : 0;
+}
+
+// Diagnostics' looks at the status line end by themselves: runs those still to come, and how many they were
+static unsigned runLooks() {
+    unsigned looks = 0;
+    for (int idle = 0; idle < 5;) {
+        usleep(30000);
+        if (bmw::Runnable* task = side.exchange(0)) { task->run(); ++looks; idle = 0; } else ++idle;
+    }
+    return looks;
 }
 
 static int leverStarts = 0;
@@ -228,7 +237,7 @@ int main() {
     // 600 ms after an untaken one would meet it in the harness's queue, which holds one task
     bmw::setFocus(false);
     tick();
-    // HUD settings > About: the version, simex31, the credits and the licence, filled each time it comes into view
+    // About: the version, simex31, the credits and the licence, filled each time it comes into view
     write("version", "0.9.0\n");
     write("build-id", "1a2b3c4d 2026-12-27\n");
     bmw::shown(hud_page::OptionIds::about);
@@ -240,7 +249,7 @@ int main() {
     assert(strstr(bmw::model_texts[about + 5], "GPL-3.0"));
     for (unsigned i = 0; i < unsigned(hud_page::OptionIds::about_lines); ++i)   // iDrive cuts a longer line
         assert(bmw::model_texts[about + i][0] && strlen(bmw::model_texts[about + i]) <= 46);
-    // HUD settings itself: the recognised cluster in words, also when the answer comes while it is open
+    // Diagnostics: the recognised cluster in words, also when the answer comes while it is open
     {
         const unsigned first = hud_page::OptionIds::cluster_line;
         for (int type = -1; type <= hud::kClusterTypes; ++type) for (int asked = 0; asked < 4; ++asked) for (int state = -1; state < 7; ++state) {
@@ -250,7 +259,7 @@ int main() {
             assert(l[0][0]);
         }
         write("status.txt", "code=2 confirm=0 cluster=0 asked=0 hud=0 state=off why=switched off up_s=3\n");
-        bmw::shown(hud_page::OptionIds::settings); runSide();
+        bmw::shown(hud_page::OptionIds::diagnostics); runSide();
         assert(!strcmp(bmw::model_texts[first], "Cluster: not known") && strstr(bmw::model_texts[first + 2], "switched on"));
         write("status.txt", "code=14 confirm=0 cluster=0 asked=1 hud=0 state=aside up_s=4\n");
         runSide();                               // the look that comes by itself
@@ -269,22 +278,13 @@ int main() {
         write("status.txt", "code=1 state=starting in_s=3\n");
         runSide();
         assert(!strcmp(bmw::model_texts[first], "Starting"));
-        unsigned more = 0;
-        for (int idle = 0; idle < 5;) {                               // the looks end by themselves
-            usleep(30000);
-            if (bmw::Runnable* task = side.exchange(0)) { task->run(); ++more; idle = 0; } else ++idle;
-        }
-        assert(more < 60);
+        const unsigned more = runLooks();
+        assert(more && more < 60);
     }
-    // HUD settings > Config: the bar's checkbox is a file, unticked at first; one gear entry is always ticked, No gear at first
+    // Layout: one entry is always ticked, No gear at first
     typedef hud_page::OptionIds Ids;
-    bmw::shown(Ids::config);
+    bmw::shown(Ids::layout);
     runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
-    assert(!strcmp(bmw::model_texts[Ids::config_line], HudScreen::confirmLines(hud::kConfirmOff)[0]));
-    assert(strstr(bmw::model_texts[Ids::config_line + 1], "does not move"));
-    for (int confirm = 0; confirm < 3; ++confirm) for (unsigned i = 0; i < unsigned(Ids::config_lines); ++i)
-        assert(HudScreen::confirmLines(confirm)[i][0] && strlen(HudScreen::confirmLines(confirm)[i]) <= 46);
     assert(gearTicked() == 'N' && access("gear", F_OK) != 0);
     static const struct { unsigned action; char name; } gears[] = {
         {Ids::gear_a, 'A'}, {Ids::gear_b, 'B'}, {Ids::gear_c, 'C'}, {Ids::gear_d, 'D'}};
@@ -301,18 +301,20 @@ int main() {
     }
     bmw::pressAction(Ids::gear_b); runSide();
     unlink("gear");                              // the service's draw guard switched it off
-    bmw::shown(Ids::config); runSide();
+    bmw::shown(Ids::layout); runSide();
     assert(gearTicked() == 'N');
-    // D, S or M with the gear: off at first, a file, and its process is started when it is ticked, not when unticked
+    // Display options > D, S or M with the gear: off at first, a file, and its process is started when it is ticked, not when unticked
+    bmw::model_bools[Ids::lever_tick] = 1;
+    bmw::shown(Ids::display); runSide();
     assert(bmw::model_bools[Ids::lever_tick] == 0 && access("lever", F_OK) != 0);
     HudScreen::leverStart() = countStart;
     bmw::pressAction(Ids::lever); runSide();
     assert(bmw::model_bools[Ids::lever_tick] == 1 && access("lever", F_OK) == 0 && leverStarts == 1);
-    bmw::shown(Ids::config); runSide();
+    bmw::shown(Ids::display); runSide();
     assert(bmw::model_bools[Ids::lever_tick] == 1 && leverStarts == 1 && gearTicked() == 'N');
     bmw::pressAction(Ids::lever); runSide();
     assert(bmw::model_bools[Ids::lever_tick] == 0 && access("lever", F_OK) != 0 && leverStarts == 1);
-    // HUD settings > Bar max rpm: always one ticked, 6000 without a choice
+    // Display options > Max rpm: always one ticked, 6000 without a choice
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000 && access("bar-rpm", F_OK) != 0);
     for (unsigned i = 0; i < unsigned(hud::kBarRpmCount); ++i) {
@@ -327,49 +329,70 @@ int main() {
     write("bar-rpm", "5000\n");                  // an older version's choice, no longer offered
     bmw::shown(Ids::bar_rpm); runSide();
     assert(barTicked() == 6000);
+    // Diagnostics: the bar's checkbox is a file, unticked at first
+    bmw::shown(Ids::diagnostics);
+    runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
+    assert(!strcmp(bmw::model_texts[Ids::confirm_line], HudScreen::confirmLines(hud::kConfirmOff)[0]));
+    assert(strstr(bmw::model_texts[Ids::confirm_line + 1], "does not move"));
+    for (int confirm = 0; confirm < 3; ++confirm) for (unsigned i = 0; i < unsigned(Ids::confirm_lines); ++i)
+        assert(HudScreen::confirmLines(confirm)[i][0] && strlen(HudScreen::confirmLines(confirm)[i]) <= 46);
     bmw::pressAction(Ids::bar_ack);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) == 0);
-    bmw::shown(Ids::config);                     // left and opened again: still ticked
+    bmw::shown(Ids::diagnostics);                     // left and opened again: still ticked
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 1);
     bmw::pressAction(Ids::bar_ack);
     runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && access("bar-ack", F_OK) != 0);
-    // the service changed over by itself: ticked with Config still open, and pressing it changes nothing
+    // the service changed over by itself: ticked with Diagnostics still open, and pressing it changes nothing
     write("status.txt", "code=3 confirm=0 state=drawing why=drawing up_s=50\n");
-    bmw::shown(Ids::config); runSide();
+    bmw::shown(Ids::diagnostics); runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
     write("status.txt", "code=3 confirm=2 state=drawing why=drawing up_s=52\n");
     runSide();                                   // the look that comes by itself
     assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) != 0);
-    assert(strstr(bmw::model_texts[Ids::config_line], "On by itself"));
+    assert(strstr(bmw::model_texts[Ids::confirm_line], "On by itself"));
     bmw::pressAction(Ids::bar_ack); runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && access("bar-ack", F_OK) != 0);
     write("status.txt", "code=3 confirm=0 state=drawing why=drawing up_s=1\n");   // the next start: open again
-    bmw::shown(Ids::config); runSide();
+    bmw::shown(Ids::diagnostics); runSide();
     assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
     bmw::pressAction(Ids::bar_ack); runSide();
-    assert(strstr(bmw::model_texts[Ids::config_line], "as chosen") && access("bar-ack", F_OK) == 0);
+    assert(strstr(bmw::model_texts[Ids::confirm_line], "as chosen") && access("bar-ack", F_OK) == 0);
     bmw::pressAction(Ids::bar_ack); runSide();
     assert(access("bar-ack", F_OK) != 0);
-    for (int looks = 0; looks < 20; ++looks) {   // the looks end by themselves
-        usleep(30000);
-        if (bmw::Runnable* task = side.exchange(0)) { task->run(); assert(looks < 10); }
-    }
+    const unsigned left = runLooks();            // the looks end by themselves, a minute after the last press
+    assert(left && left <= 60);
     // a service that stopped, or whose line stands still, needs nothing: the choice is the user's again
-    write("status.txt", "code=10 confirm=2 state=stopped up_s=60\n");
-    bmw::shown(Ids::config); runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
-    write("status.txt", "code=3 confirm=2 state=drawing why=drawing up_s=62\n");
-    bmw::shown(Ids::config); runSide();
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 1);
-    for (int looks = 0; looks < 20; ++looks) {
-        usleep(30000);
-        if (bmw::Runnable* task = side.exchange(0)) task->run();
+    write("status.txt", "code=10 confirm=2 cluster=1 asked=2 hud=1 state=stopped up_s=60\n");
+    bmw::shown(Ids::diagnostics); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && !strcmp(bmw::model_texts[Ids::cluster_line], "Stopped"));
+    runLooks();                                  // its last line stands still and stays readable
+    assert(!strcmp(bmw::model_texts[Ids::cluster_line], "Stopped") && !bmw::model_texts[Ids::cluster_line + 1][0]);
+    static const char* const unreadable[] = {"", "nonsense confirm=2 cluster=1 asked=2 hud=1\n"};
+    for (unsigned i = 0; i < 2; ++i) {
+        write("status.txt", unreadable[i]);
+        bmw::shown(Ids::diagnostics); runSide();
+        assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && strstr(bmw::model_texts[Ids::cluster_line], "not running"));
     }
-    assert(bmw::model_bools[Ids::bar_ack_tick] == 0);
-    // HUD settings > Area test: three checkboxes, each a file of its own
+    runLooks();
+    bmw::pressAction(Ids::bar_ack); runSide();   // a press alone starts the looks again
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && runLooks() > 40);
+    bmw::pressAction(Ids::bar_ack); runSide();
+    assert(access("bar-ack", F_OK) != 0);
+    runLooks();
+    // the cluster's lines come with it, from the same look
+    write("status.txt", "code=3 confirm=2 cluster=1 asked=2 hud=1 state=drawing up_s=62\n");
+    bmw::shown(Ids::diagnostics); runSide();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 1 && !strcmp(bmw::model_texts[Ids::cluster_line], "Cluster: 6WA-full"));
+    runLooks();
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && strstr(bmw::model_texts[Ids::cluster_line], "not running"));
+    bmw::shown(Ids::diagnostics); runSide();     // opened again: the line that stood still is not believed anew
+    assert(bmw::model_bools[Ids::bar_ack_tick] == 0 && strstr(bmw::model_texts[Ids::cluster_line], "not running"));
+    runLooks();
+    // Diagnostics > Area test: three checkboxes, each a file of its own
     bmw::shown(Ids::areas); runSide();
     assert(strstr(bmw::model_texts[Ids::area_line], "Parked") && strlen(bmw::model_texts[Ids::area_line + 1]) <= 46);
     static const char* const areas[] = {"area1", "area2", "area3"};
@@ -381,7 +404,7 @@ int main() {
     bmw::pressAction(Ids::area_pick + 1); runSide();
     assert(access("area1", F_OK) == 0 && access("area2", F_OK) != 0 && access("area3", F_OK) == 0);
     assert(bmw::model_bools[Ids::area_tick] == 1 && bmw::model_bools[Ids::area_tick + 1] == 0);
-    // HUD settings > Navigation log: one checkbox
+    // Diagnostics > Navigation log: one checkbox
     bmw::shown(Ids::nav); runSide();
     assert(bmw::model_bools[Ids::nav_tick] == 0 && strstr(bmw::model_texts[Ids::nav_line], "Only listens"));
     bmw::pressAction(Ids::nav_pick); runSide();

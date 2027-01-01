@@ -362,7 +362,7 @@ void routeStart() {
     }
 }
 
-// the bar without confirmation (a Start), and the checkbox in HUD settings > Config that brings the confirmation back
+// the bar without confirmation (a Start), and the checkbox in Diagnostics that brings the confirmation back
 void barForms() {
     Lines log; Sent out;
     hud::App a(drawing(), out, log);
@@ -927,7 +927,7 @@ hud::Heard heard(uint8_t block, uint16_t fkt, const char* bytes, size_t n) {
     memcpy(m.data, bytes, n > sizeof m.data ? sizeof m.data : n);
     return m;
 }
-// HUD settings > Navigation log: a speed limit is found in messages of any form; places and street names stay out
+// Diagnostics > Navigation log: a speed limit is found in messages of any form; places and street names stay out
 void navLog() {
     Lines log;
     static hud::NavLogOf<Lines> n(log);
@@ -1120,7 +1120,7 @@ void cutFrameTest() {
     }
 }
 
-// HUD settings > Area test:
+// Diagnostics > Area test:
 //   1: wide picture on frame 1 (15, 16) on tx 0
 //   2: wide picture on frame 3 (PR 462 sequence: hide 01/02/03/0F/12/14/15/16, C05 on tx 3, 1 s wait, swap 16->15 & 01->03, show 01)
 //   3: read-only C04 scan of 01..3F + 82/02

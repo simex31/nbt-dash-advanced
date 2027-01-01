@@ -33,7 +33,7 @@ void startService() {
     wrapper_page::note(pid > 0 ? "service: started" : "service: start failed");
 }
 
-// D, S or M (HUD settings > Config): a process of its own beside the service, which ends by itself when it is unticked. A second
+// D, S or M (Display options): a process of its own beside the service, which ends by itself when it is unticked. A second
 // one finds the first one's lock and leaves
 void startLever() {
     const pid_t pid = wrapper_page::launch(wrapper_page::files.reader, "--lever");
