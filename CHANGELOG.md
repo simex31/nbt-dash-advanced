@@ -3,6 +3,27 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.8.0 - 2027-01-01
+
+NBT HUD asks which instrument cluster the car has, and draws on the head-up displays of three kinds. Tested on a PC only: the
+6WA-extended, the 6WB, and D, S or M have not been tried in a car, nor has this version in any.
+
+### NBT HUD
+
+- Before it draws, NBT HUD asks the cluster what it is: 6WA-full, 6WA-extended or 6WB, and whether it has a HUD. There is
+  nothing to choose. HUD settings shows what was found
+- The 6WA-extended's and the 6WB's HUD show the engine speed and all four layouts. A car without a HUD gets nothing drawn, and the
+  page says so
+- A 6WA-full gets the same commands as from 0.7.3, but for the questions and Sport
+- Sport fits into the part of the area that a HUD shows; its right and lower edge were likely cut off
+- Config: D, S or M with the gear, read from the gearbox. Off at first. It lets NBT Dash read first
+- When a fresh install gets no answer from a cluster, nothing is drawn. It used to draw all the same
+
+### Documentation
+
+- docs/FINDINGS.md: how the clusters are told apart, their fields, and the lever in the gearbox
+- tools/hud_preview.sh draws the layouts on each HUD on a PC
+
 ## 0.7.3 - 2026-12-31
 
 The driving mode in every HUD layout. Tested on a PC and in the emulator, not tried in a car yet.

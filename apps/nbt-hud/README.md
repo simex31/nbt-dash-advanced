@@ -1,7 +1,7 @@
 # NBT HUD
 
-The engine speed as a number in the head-up display, with BMW's distance bar as its gauge, for F-series BMWs with the
-original NBT, a 6WA cluster and the colour HUD.
+The engine speed as a number in the head-up display, with BMW's distance bar as its gauge, the gear and the driving mode, for
+F-series BMWs with the original NBT and a head-up display.
 
 ![The head-up display of an F15: 690 rpm with its bar above the speed](../../docs/images/car-hud-f15.jpg)
 
@@ -33,11 +33,35 @@ After a fresh install the HUD rpm is **off**: the service sends nothing and take
 `hud-on` switches it on; an update keeps the switch as it was. If the page then stays at "Waiting: no rpm yet" with the
 engine running, the car does not send the engine speed, and nothing is drawn.
 
+## Which cluster
+
+Before it draws, NBT HUD asks the instrument cluster what it is. Nothing has to be chosen. **HUD settings** shows the result
+in three lines: the cluster, what it looks like, and its HUD.
+
+| Cluster | Looks like | Drawn on | Tried in a car |
+|---|---|---|---|
+| 6WA-full | one display under both dials | yes | yes, one F15 (release 0.5.3) |
+| 6WA-full China | the same, with other HUD fields | yes | no |
+| 6WA-extended with a HUD | the display on the right | yes | **no** |
+| 6WB with a HUD | the whole cluster one display | yes | **no** |
+| 6WA-extended or 6WB without a HUD | | no: "No HUD in this car" | |
+| basic, or no answer | | no: "Cluster not recognised" | |
+
+- While the HUD rpm is off nothing is sent, so nothing is asked: the page then shows the last start's answer, or that the
+  cluster is asked once the HUD rpm is switched on.
+- The type is kept in the install folder (`cluster`). When the cluster does not answer at a later start, NBT HUD draws by it
+  after 1.5 s. Without it, a fresh install draws nothing until the cluster answers.
+- A cluster that sleeps is asked again for about two minutes, and again when the engine starts or the HUD rpm is switched on.
+- For a 6WA-full, whether the HUD is on is only shown, not acted on, until the cluster has said "on" once: nobody has read
+  that cluster's answer yet.
+- On a 6WA-extended nothing is drawn while the cluster shows the guidance in itself and not in the HUD ("Waiting: HUD not
+  used"), or does not say where.
+
 ## Options
 
 **HUD settings** is the last entry on the page. A change counts at once and survives an update.
 
-- **Config**: the HUD layout (**No gear** (default), **Text**, **Large**, **Dial**, or **Sport**) and **Bar with confirmation**, only for a HUD
+- **Config**: the HUD layout (**No gear** (default), **Text**, **Large**, **Dial**, or **Sport**), **D, S or M with the gear** (see below) and **Bar with confirmation**, only for a HUD
   whose bar does not move. It shows what is in use now: when the cluster takes the bar only so, it is ticked by itself.
 - **Bar max rpm**: the rpm of a full bar: 6000 (default), 7000 or 8000.
 - **About**: version, credits and licences.
@@ -48,7 +72,7 @@ engine running, the car does not send the engine speed, and nothing is drawn.
   `16 -> 15` and `01 -> 03`, and shows Frame 1 again underneath; undone on untick). The HUD is empty for that second, then
   the engine speed goes on under the picture. The third runs a read-only `C04` size scan across handles `01..3F` on
   `82/00` plus `15` on `82/02`. The log has the sizes, timings and refusals of each.
-  Untick them before a route; a restart of iDrive unticks them too.
+  Untick them before a route; a restart of iDrive unticks them too. They do nothing on other clusters than the 6WA-full.
 - **Navigation log**: writes down which messages the head unit's navigation sends, to find the map's speed limit. It only
   listens and needs the engine speed in the HUD switched on. Values that hold for 1.5 s are logged; of messages longer than
   three bytes only those that could be a speed limit or a code, and what reads as text, such as a street name, is left
@@ -66,8 +90,17 @@ engine running, the car does not send the engine speed, and nothing is drawn.
 | Dial | `C` | the gear inside a round rpm dial in the arrow's place, the driving mode on the line above the rpm; BMW's bar is hidden meanwhile |
 | Sport | `D` | an M-style bent rev band with scale numbers, large gear, and live driving mode (`driving.mode`, hidden when unknown) in the arrow's place; BMW's bar and rpm texts are hidden meanwhile |
 
-The driving mode is left out while iDrive does not say it. D, S and M cannot be told apart: iDrive has no value for the
-gear lever, only for the gear.
+The driving mode is left out while iDrive does not say it.
+
+**D, S or M with the gear** is off at first. iDrive has no value for the gear lever, so the gearbox is asked for it (two read-only
+requests to an 8-speed, known from an F36). The letter stands before the gear, in Dial below it, and only with a forward gear.
+
+- Not known, or older than 5 s: no letter. Text then shows "4"; with the option off it shows "D4" for every forward gear, as before.
+- It is asked for about every 1.5 s, only while the HUD shows a forward gear with the engine running.
+- NBT Dash reads through the same tunnel. While its page is open NBT HUD asks nothing, so the letter goes. Another reading app may
+  meet a request of about 60 ms and then start a few seconds later.
+- A gearbox that refuses three times, or does not answer six times, is left alone until the next start or until the option is
+  ticked again. `save-logs` fetches `nbthud-lever.log` with the raw answers.
 
 **Service options**, one line in `/var/opt/hmi/data/rw/Plugins/NbtHud/options`, read when the service starts:
 
@@ -81,6 +114,7 @@ gear lever, only for the gear.
 |---|---|
 | `libNbtHud.so`, the page | an iDrive plugin under Vehicle information; shows the service's state and switches the HUD rpm |
 | `nbt_hud`, the service | started by the plugin once per boot; while switched on, listens on MOST and writes into the HUD |
+| `nbt_hud --lever` | started by the plugin while D, S or M is ticked; asks the gearbox. A hang or fault in it does not reach the HUD |
 
 The service is a process of its own, so a fault in it cannot stop iDrive. It ends at once when the app is switched off or
 uninstalled, when a USB stick with `disable_nbthud.txt` is plugged in, or when iDrive goes away.
@@ -94,8 +128,8 @@ that a phone's arrows are not held up. An F15's cluster refused that form (error
 confirmation until the next start; the checkbox is then ticked and cannot be unticked, and the lines below it say why.
 Texts, so gear A and the rpm's number too, always go out with a confirmation: nbt_cluster does not count those as drawing.
 
-**Drawing.** The rpm goes into the fields BMW's navigation uses: distance (0x10), its unit (0x0D) and the distance bar
-(0x13). The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
+**Drawing.** The rpm goes into the fields BMW's navigation uses; on a 6WA-full distance (0x10), its unit (0x0D) and the distance bar
+(0x13). The others' are in `cluster.hpp`. The number is rounded to 10 rpm and updated at most every 200 ms. The fields are made visible again every 3 s,
 in case a Check Control message hid them.
 
 **After the car's start** the service waits 5 s from its own start (about 17 s after the head unit's on the F15), then
@@ -117,6 +151,9 @@ When a route starts, its fields are hidden after 3 s, and only if nobody else dr
 
 **The page's status.** "Shown in the HUD" means the cluster confirms the commands. After 5 s without a confirmation the page says
 "No answer from the HUD", and the service keeps drawing.
+
+**Another cluster.** What was proven on one kind of cluster says nothing about another: when the type changes, every draw
+guard starts anew.
 
 **Draw guard.** The startup guard only proves the app's start, so drawing proves itself too: `draw-attempt` is written
 before the first command, and `draw-proven` after 2 minutes of drawing. If the head unit or the car goes off before
@@ -150,10 +187,12 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 
 ## Known limits
 
-- One layout only, the colour HUD's. A 6WB cluster or a plain 6WA has other fields.
+- The 6WA-extended, the 6WB and D, S or M have not been tried in a car.
+- Sport is drawn in one colour on those two: only the HUD's white is known there.
+- Three F25 and one F10 take commands only on MOST transmission type 4. They get them so, once a second at most.
 - With "Bar with confirmation" ticked, or on a cluster that takes the bar only so, a CarPlay route's arrows can come up to
   20 s late.
-- The drawn gear and the dial can only stand right of the rpm: the arrow's drawing area does not reach further left.
+- The drawn gear and the dial can only stand right of the rpm on a 6WA-full: the arrow's drawing area does not reach further left.
 - When a route starts, the last rpm can stand still for up to 3 s.
 - Gear B and C stand where the arrow does. Whether something of them stays beside a route's first arrow was not tried.
 - Gears 7 and 8 follow from the pattern of the lower ones and were not seen yet: no drive so far was fast enough.
@@ -166,7 +205,9 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 
 | File | What |
 |---|---|
-| `hud.hpp`, `dial.hpp`, `sport.hpp`, `gear.hpp`, `bar_rpm.hpp` | the service's logic |
+| `hud.hpp`, `dial.hpp`, `sport.hpp`, `gear.hpp`, `bar_rpm.hpp`, `messages.hpp` | the service's logic |
+| `cluster.hpp`, `cluster_store.hpp` | which cluster this is, its fields, and the file that keeps it |
+| `lever.hpp`, `lever_main.hpp` | D, S or M from the gearbox |
 | `draw_guard.hpp` | the draw guard |
 | `area_test.hpp` | what HUD settings > Area test draws |
 | `picture.hpp` | a picture in the cluster's format, and the one Area test 1 sends |
@@ -175,4 +216,4 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 | `page/`, `panel/layout.py` | the iDrive page and its pictures |
 | `codes.hpp`, `ram_files.h` | status codes and file names both parts share |
 
-The tests are `tests/test_hud.cpp`, `tests/test_hud_page_host.cpp` and `tests/test_hud_install.py`.
+`tools/hud_preview.sh` draws the layouts on each HUD. The tests are `tests/test_hud.cpp`, `tests/test_hud_cluster.cpp`, `tests/test_hud_lever.cpp`, `tests/test_hud_page_host.cpp` and `tests/test_hud_install.py`.

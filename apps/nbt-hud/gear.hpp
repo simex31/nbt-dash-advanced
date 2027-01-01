@@ -5,6 +5,7 @@
 // 5 to 10 are the gears 1 to 6: pulling away begins at 5 and it moves by one at a time (drives of 2026-12-27 and 28). 11
 // and 12 for the gears 7 and 8 follow from that and were not seen yet. 15 is a manual gearbox's "not available". Nothing found
 // tells D from S or M: iDrive hands this number on as the car sends it, one byte (05/00 228), and has no value for the lever.
+// The gearbox itself can be asked (lever.hpp).
 #ifndef APPS_NBT_HUD_GEAR_HPP
 #define APPS_NBT_HUD_GEAR_HPP
 

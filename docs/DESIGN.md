@@ -55,7 +55,8 @@ See [SUPPORT.md](SUPPORT.md).
 - One request at a time, 250 ms apart; 2 s timeout, 5 s while a unit says it is busy, 5 s for a send to return.
 - Nothing is asked unless iDrive's engine speed showed the engine running in the last 2 minutes.
 - Nothing is sent while the page is hidden or iDrive is down. The reader leaves 10 s after the page stops asking.
-- One tunnel reader at a time across apps, through a shared lock file.
+- One tunnel reader at a time across apps, through a shared lock file. NBT HUD's reader for D, S or M takes it for one request at a
+  time and not at all while this page asks for values (`apps/nbt-hud/lever.hpp`).
 
 **Answers**
 

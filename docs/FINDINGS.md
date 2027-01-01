@@ -112,6 +112,43 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 | The engine speed comes 45 ms after the page's subscription, and the cluster confirms within 0.25 s, 36 s after the head unit's start | CAR: F15 | the service waits 5 s instead of 20 s, about 25 s after the head unit's start; not yet seen in a car |
 | Whether the cluster takes commands that early is not known | open | refused before anything was confirmed: tried again 3 times. A late first answer: the label and the gear are sent again, tested |
 
+## Which cluster
+
+Known from nbt-aacp (`cluster_detect.hpp`, `nbt_cluster.cpp` and its discussions) and, for the 6WA-full, from eight start logs of this
+project's F15 (2026-12-17). NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp`) has not run in a car.
+
+| Finding | Tag | What NBT HUD does |
+|---|---|---|
+| The function list (82/00 function 000) ends in a range from C00 on a 6WA-full, C03 on a 6WA-extended without a HUD, C01 on one with a HUD and on a 6WB | CAR: F15 and others | asked first, tested |
+| Area 17 has a size on a 6WB and is refused on a 6WA. The F15 took 3.2 s for it on transmission type 4 | CAR: F15 and others | asked when the list says C01; two Errors or three ErrorAcks are a no, tested |
+| A 6WB's HUD is a terminal of its own, 82/02, with its own size of area 17. A retrofit without one answers with the cluster's own size | CAR: nbt-aacp | the same size or no answer: no HUD, tested |
+| Area 15 is 286 x 150 on a 6WA-full. Some refuse it at one start and give it at another | CAR: F15, two F10 | asked up to five times while it draws; only its size proves something, tested |
+| A 2014 F15 made for China has the 6WA-full's list, refuses 10, 0D and 13 and uses the 6WA-extended's fields, with the bar on 0B | CAR: one owner | changes over when all three are refused and area 15 is not proven, tested |
+| The cluster answers at 0102 in an F25 and an F26; in the F26 another instrument at 0101 says "no such block" | CAR: nbt-aacp | both are asked, tested |
+| Three F25 and one F10 refuse every command on transmission type 0 (error 41) and give FFFF for a state word | CAR: nbt-aacp | everything on type 4, texts in UTF-16, at most once a second, tested. Never where a command on type 0 was carried out |
+| A cluster can still sleep when the head unit starts | CAR: an F25 | asked again with growing pauses, tested |
+| State word C01: 0x4000 the HUD is on; 0x0004 the guidance is in the cluster, unless 0x0001 is set | CAR: 6WA-extended, 6WB | believed there. What a 6WA-full answers when asked is not known: an "off" counts only after an "on" |
+| A 6WA-extended's fields move with the guidance. An F33 tells only the new size (52/00 CFF), no new word | CAR: nbt-aacp | the newer of both counts; nothing is drawn in the cluster, tested |
+| A 6WB's HUD shows each shape as it arrives | CAR: F11 | drawn into the area of 1F and 20 that is not seen, tested. That 20 stands in the same place as 1F is taken from its size |
+| A 6WB HUD's texts reach into the top 28 percent of area 1F | CAR: F10 | the gear and the dial stay below it |
+| 04 is white on all of them. The other colour numbers were read on a 6WA-full | CAR: nbt-aacp, PR 462 | Sport has one colour on the other two |
+
+**What a 6WA-full's HUD shows of 04 and 05:** an F11 x 24 to 144 and y 0 to 120; an F10 down to y 115; the F15 the whole dial, to
+x 148. Sport now keeps to x 24 to 144 and y 0 to 113. The dial stays as it was.
+
+## D, S or M
+
+iDrive has no value for the lever (see [the car's logs](CAR-LOGS-F15-30D.md)). NBTFoundry's nf-gauges reads two identifiers from
+an F36's 8-speed gearbox, unit 18. Neither was asked of the F15 yet, whose gearbox is a GSB231.
+
+| Request | Answer | Values |
+|---|---|---|
+| `22 DA27` | 6 bytes, the value in the third and fourth | 0 or 3 D, 1 R, 2 N, 4 to 6 the M/S gate, 7 M |
+| `22 4423` | 2 bytes | 0 XE, 1 E, 2 S, 3 XS, 8 manual |
+
+D: lever 0 or 3. S: 4 to 6 with program 2 or 3. M: 7, or 4 to 6 with program 0 or 8. Anything else, or another length, shows no
+letter, tested.
+
 ## The map's speed limit
 
 Looked for with the navigation log on the F15, 2026-12-30, 15 minutes, nothing lost.
@@ -149,5 +186,8 @@ Looked for with the navigation log on the F15, 2026-12-30, 15 minutes, nothing l
 7. Do the numbers 11 and 12 stand for the gears 7 and 8? No drive was fast enough yet.
 8. After a start, does the rpm come at about 25 s, and does P show without a shift?
 9. Does a phone's route take over the HUD at once? Nobody else drew on the drive of 2026-12-30.
+10. Does the gearbox of the F15 answer `22 DA27` and `22 4423`, and do the values match the cluster in D, S and M?
+11. What does the F15's cluster answer when asked for its state word C01, with the HUD on and off?
+12. Do the 6WA-extended's and the 6WB's HUD show what NBT HUD draws, whole and clear of BMW's texts? Needs an owner's photo.
 
 What the first test car answered is in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md).

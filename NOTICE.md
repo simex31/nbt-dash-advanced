@@ -34,6 +34,10 @@ Facts taken from other projects, with where they came from:
 - the engine speed message in `apps/nbt-hud/` (05/00, 0x0CD0): bryanmishkin/supra-native-hud (`COMPATIBILITY.md`)
 - the HUD fields, their formats and the rules for stepping aside in `apps/nbt-hud/`: the `nbt_cluster` service of
   valinet/nbt-aacp and its fork simex31/nbt-aacp
+- which instrument cluster answers how, and the fields of the 6WA-extended's and the 6WB's HUD (`apps/nbt-hud/cluster.hpp`):
+  valinet/nbt-aacp's `cluster_detect.hpp` and `nbt_cluster.cpp`, with the findings of the owners named there; facts only
+- the gearbox identifiers DA27 and 4423 and their values (`apps/nbt-hud/lever.hpp`): NBTFoundry's nf-gauges (MPL-2.0); facts
+  only, none of its code
 - OBD-II `01` through the tunnel of an NBT Evo: kchan438/supralink (`docs/diagnostics/README.md`)
 - the fault code request's status mask: emdzej's ediabasx-docs-sgbd and CalgonDD/Custom-ID6-Apps
 - the failure modes and lessons in `docs/FINDINGS.md`: valinet/nbt-aacp, JayJay3071/nbt-android-auto,

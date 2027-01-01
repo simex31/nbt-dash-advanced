@@ -13,6 +13,7 @@
 //     Lite, and 5 s after it), the iDrive navigation or nbt_cluster drawing (results of drawing commands that are not
 //     ours), iDrive down, or the cluster refusing our commands. Fields someone else took over are not hidden: they are
 //     the same ones, and nbt_cluster makes them visible only once per route.
+//   - which cluster this is, and so which fields: cluster.hpp asks it first. The comments below name the 6WA-full's.
 // Every message format comes from nbt_cluster.cpp, where it was tried in cars. Nothing here sends a Set (the bar's
 // op 0 is a Start: 0x227 is a method, not a property).
 #ifndef NBT_HUD_HUD_HPP
