@@ -42,7 +42,8 @@ public:
 const uint8_t kVehicle = 0x05, kTerminal = 0x82, kNavStd = 0x52;
 const uint16_t kEngineSpeed2 = 0x0CD0;
 const uint16_t kKombiUsual = 0x0101;
-enum { kOpSet = 0x0, kOpStart = 0x0, kOpGet = 0x1, kOpStartResultAck = 0x6, kOpErrorAck = 0x9, kOpStatus = 0xC, kOpResultAck = 0xD,
+const uint16_t kNavSize = 0x0CFF;      // 52/00: the drawing area's size, told by the cluster (a SetGet)
+enum { kOpSet = 0x0, kOpStart = 0x0, kOpGet = 0x1, kOpSetGet = 0x2, kOpStartResultAck = 0x6, kOpErrorAck = 0x9, kOpStatus = 0xC, kOpResultAck = 0xD,
        kOpError = 0xF };
 
 inline void put16(std::vector<uint8_t>& b, unsigned v) { b.push_back(uint8_t(v >> 8)); b.push_back(uint8_t(v)); }

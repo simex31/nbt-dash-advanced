@@ -163,7 +163,8 @@ public:
             "Asking the cluster",
             "Cluster not recognised",
             "No HUD in this car",
-            "Flash took no mark"};
+            "Flash took no mark",
+            "Waiting: HUD not used"};
         return lines[code >= 0 && code < int(sizeof lines / sizeof lines[0]) ? code : 0];
     }
 

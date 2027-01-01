@@ -292,6 +292,204 @@ void chinaF15() {
     }
 }
 
+// every layout on every cluster with a HUD: inside its drawing area, only in its own fields, whole shapes
+struct Kind { Kombi k; hud::ClusterType type; int x0, x1, y0, y1; };
+std::vector<Kind> huds() {
+    const Kind all[] = {{ownF15(), hud::k6waFull, 24, 144, 0, 113}, {extended(true), hud::k6waExtended, 0, 150, 6, 93},
+                        {china(), hud::k6waFullOther, 0, 150, 6, 93}, {wb(true), hud::k6wb, 0, 175, 1, 115}, {wb(true), hud::k6wb, 0, 139, 1, 89}};
+    std::vector<Kind> v(all, all + 5);
+    v[4].k.planeW = 140; v[4].k.planeH = 90; v[4].k.otherW = 0; v[4].k.otherH = 0;       // a smaller area, and 20 not like it
+    return v;
+}
+double areaOf(const hud::Shape& s) {
+    double sum = 0;
+    for (size_t i = 0; i < s.size(); ++i) { const hud::Point &a = s[i], &b = s[(i + 1) % s.size()]; sum += double(a.x) * b.y - double(b.x) * a.y; }
+    return sum < 0 ? -sum / 2 : sum / 2;
+}
+void limits() {
+    static const char gears[] = {0, 'P', 'R', 'N', '1', '2', '3', '4', '5', '6', '7', '8'};
+    static const int modes[] = {0, 3, 4, 5, 6, 7, 8, 9};
+    const std::vector<Kind> all = huds();
+    for (size_t n = 0; n < all.size(); ++n) {
+        unsigned out = 0, flat = 0, high = 0;
+        const Kind& k = all[n];
+        const hud::Fit texts = hud::fitFor(k.type, k.k.planeW, k.k.planeH, true), none = hud::fitFor(k.type, k.k.planeW, k.k.planeH, false);
+        for (size_t g = 0; g < sizeof gears; ++g) for (int what = 0; what < 2; ++what) {
+            for (int lit = 0; lit <= (what ? int(hud::kDialSegments) : 0); ++lit) {
+                const std::vector<hud::Shape> s = what ? hud::dialShapes(lit, gears[g]) : hud::gearShapes(gears[g]);
+                for (size_t i = 0; i < s.size(); ++i) {
+                    const hud::Shape f = hud::fitted(s[i], texts);
+                    flat += f.size() < 3 || areaOf(f) < 1 || f.size() > size_t(hud::kShapePoints);
+                    for (size_t p = 0; p < f.size(); ++p) {
+                        // the dial goes 4 further on the 6WA-full: seen whole on the owner's F15
+                        out += f[p].x < k.x0 || f[p].x > k.x1 + (what && !n ? 4 : 0) || f[p].y < k.y0 || f[p].y > k.y1;
+                        high += k.type == hud::k6wb && f[p].y < k.k.planeH * 28 / 100;     // under the texts
+                    }
+                }
+            }
+        }
+        for (int maxRpm = 6000; maxRpm <= 8000; maxRpm += 1000) for (int lit = 0; lit <= hud::kSportSteps; ++lit)
+            for (size_t g = 0; g < sizeof gears; ++g) for (size_t m = 0; m < sizeof modes / sizeof *modes; ++m) {
+                const std::vector<hud::ColouredShape> s = hud::sportShapes(lit, maxRpm, gears[g], modes[m], k.type != hud::k6waFull);
+                for (size_t i = 0; i < s.size(); ++i) {
+                    const hud::Shape f = hud::fitted(s[i].shape, none);
+                    flat += f.size() < 3 || areaOf(f) < 1;
+                    if (k.type != hud::k6waFull) CHECK(s[i].colour == 4);
+                    for (size_t p = 0; p < f.size(); ++p) out += f[p].x < k.x0 || f[p].x > k.x1 || f[p].y < k.y0 || f[p].y > k.y1;
+                }
+            }
+        CHECK(!out && !flat && !high && texts.percent >= hud::kFitLeast);
+        if (out || flat || high) printf("  kind %u: %u points outside, %u shapes without an area, %u over the texts\n", unsigned(n), out, flat, high);
+    }
+}
+
+void drawsOnAll() {
+    const std::vector<Kind> all = huds();
+    for (size_t n = 1; n < all.size(); ++n) for (int design = 0; design < 5; ++design) {
+        const hud::Layout& l = hud::layoutOf(all[n].type);
+        Lines log; Car car(all[n].k); hud::App a(on("\0ABCD"[design]), car, log);
+        a.recognise(kNone, false, 0);
+        car.world.gear = 8; car.world.driveMode = 3;
+        car.drive(a, 40000);
+        CHECK(a.state() == hud::App::kDrawing && a.code() == hud::kCodeDrawing && a.cluster().type == all[n].type);
+        CHECK(a.terminal().foreign() == 0 && a.hudSeen() == (n == 2 ? hud::kHudNotSaid : hud::kHudOn));
+        CHECK(car.text(l.dist) == (design == 4 ? "" : "810") && car.text(l.unit) == (design == 4 ? "" : "rpm") && car.shown(l.area) && car.shown(l.dist));
+        CHECK(car.text(l.street) == (design == 1 ? "D4 COMFORT" : design == 2 || design == 3 ? "COMFORT" : ""));
+        CHECK(car.shown(l.bar) == (design < 3) && car.last(0x229, l.bar) && car.last(0x229, l.bar)->data.size() == 18);
+        CHECK((design == 2 && a.gearDrawn()) || (design == 3 && a.dialDrawn()) || (design == 4 && a.sportDrawn()) || (design < 2 && !car.count(0x21D)));
+        CHECK(a.confirm() == hud::kConfirmNeeded);
+        const bool guided = all[n].type != hud::k6wb;
+        size_t from = car.sent.size();
+        for (size_t i = car.sent.size(); i-- > 0;) if (guided ? car.sent[i].fblock == hud::kNavStd : !car.isQuestion(i)) from = i;
+        unsigned guidances = 0, out = 0;
+        for (size_t i = 0; i < car.sent.size(); ++i) {
+            const hud::Out& m = car.sent[i];
+            if (m.fblock == hud::kNavStd) { ++guidances; CHECK(m.fkt == 0x276 && m.data[0] == 1 && m.op == hud::kOpStatus && m.inst == 0); continue; }
+            if (car.isQuestion(i) || i < from) continue;                // the China car first refuses the 6WA-full's fields
+            CHECK(m.inst == l.inst && m.op == hud::kOpStartResultAck && m.tx == 0);
+            if (m.fkt == 0x210) CHECK(m.data[2] == 1);                  // Latin-1 only
+            if (m.fkt != 0x21D) continue;
+            for (size_t p = 6; p + 3 < m.data.size(); p += 4) {
+                const int x = int16_t(m.data[p] << 8 | m.data[p + 1]), y = int16_t(m.data[p + 2] << 8 | m.data[p + 3]);
+                out += x < all[n].x0 || x > all[n].x1 || y < all[n].y0 || y > all[n].y1;
+            }
+        }
+        CHECK(!out && (guided ? guidances >= 1 : guidances == 0));
+        // BMW's navigation draws on our terminal: away at once, nothing sent, its fields left alone; 20 s later again
+        size_t quiet = car.sent.size();
+        for (int i = 0; i < 4; ++i) a.take(car.foreign(i == 3 ? 0x20E : 0x21D, l.drawA, l.inst), car.now);
+        car.drive(a, 15000);
+        CHECK(a.code() == hud::kCodeOthers && car.sent.size() == quiet);
+        car.drive(a, 8000);
+        CHECK(a.state() == hud::App::kDrawing);
+        // the phone's route, and nobody draws: hidden after 3 s, the guidance given back
+        car.world.navActive = true; quiet = car.sent.size(); car.drive(a, 2500);
+        for (size_t i = quiet; i < car.sent.size(); ++i) CHECK(car.sent[i].fkt != 0x21D);
+        car.drive(a, 2000);
+        CHECK(a.code() == hud::kCodePhone && !car.shown(l.area) && !car.shown(l.dist) && !car.shown(l.bar) && car.text(l.dist).empty());
+        if (all[n].type == hud::k6wb) CHECK(!car.shown(0x1F) && !car.shown(0x20) && !car.shown(0x18) && !car.shown(0x19));
+        car.world.navActive = false; car.drive(a, 8000);
+        CHECK(a.state() == hud::App::kDrawing && car.shown(l.area));
+        a.setDraw(false); car.drive(a, 1000); quiet = car.sent.size(); car.drive(a, 20000);
+        CHECK(car.sent.size() == quiet && !car.shown(l.area));           // off: not a single message
+    }
+}
+
+// a 6WB's HUD shows every shape as it comes: none may go into an area that is seen, and something is seen all the time
+void hiddenWhileDrawn() {
+    for (int pair = 0; pair < 2; ++pair) {
+        Lines log; Kombi k = wb(true); if (!pair) { k.otherW = 100; }
+        Car car(k); hud::App a(on('D'), car, log); a.recognise(kNone, false, 0);
+        car.world.gear = 7; car.world.driveMode = 4;
+        for (int i = 0; i < 60; ++i) { car.rpm = 1000 + i % 20 * 200; car.drive(a, 500); }
+        bool seen[2] = {false, false}; unsigned wrong = 0, drawings = 0, dark = 0;
+        for (size_t i = 0; i < car.sent.size(); ++i) {
+            const hud::Out& m = car.sent[i];
+            if (car.isQuestion(i) || m.data.size() < 2 || (m.data[1] != 0x1F && m.data[1] != 0x20)) continue;
+            const int at = m.data[1] - 0x1F;
+            if (m.fkt == 0x204) { if (m.data[2] && !seen[at]) ++drawings; seen[at] = m.data[2]; if (pair && drawings > 1 && !seen[0] && !seen[1]) ++dark; }
+            if (m.fkt == 0x21D || m.fkt == 0x220) wrong += seen[at];
+            if (!pair && m.fkt == 0x21D) CHECK(at == 0);
+        }
+        CHECK(!wrong && drawings > 10 && !dark && car.count(0x20E) == 0);
+    }
+    {   // what BMW draws in the cluster, 82/00, beside its HUD is no reason to leave the HUD
+        Lines log; Car car(wb(true)); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
+        car.drive(a, 10000);
+        for (int i = 0; i < 8; ++i) a.take(car.foreign(0x21D, 0x1F, 0), car.now);
+        car.drive(a, 1000);
+        CHECK(a.state() == hud::App::kDrawing);
+        // the guiding step 2, never 1, before the frame is shown
+        const hud::Out* const step = car.last(0xC07, 0x17);
+        CHECK(step && step->data.size() == 5 && step->data[4] == 2 && step->inst == 2 && step < car.last(0x204, 0x17));
+    }
+    {   // an area too small for shapes: the texts all the same
+        Lines log; Kombi k = wb(true); k.planeH = 40; Car car(k); hud::App a(on('C'), car, log); a.recognise(kNone, false, 0);
+        car.world.gear = 7; car.drive(a, 20000);
+        CHECK(a.state() == hud::App::kDrawing && !car.count(0x21D) && car.shown(0x35) && car.text(0x1B) == "810");
+    }
+}
+
+hud::In navSize(const Car& car, int w, int h) {
+    hud::In m; m.src = car.kombi.address; m.dst = 0x2027; m.fblock = hud::kNavStd; m.inst = 0; m.fkt = hud::kNavSize; m.op = hud::kOpSetGet;
+    m.data.push_back(1); hud::put16(m.data, unsigned(h)); hud::put16(m.data, unsigned(w)); m.data.push_back(0);
+    return m;
+}
+// a 6WA-extended's guidance moves between the HUD and the cluster
+void guidanceMoves() {
+    {   // told by the word (an F82): hidden in the cluster, shown anew in the HUD
+        Lines log; Car car(extended(true)); hud::App a(on('B'), car, log); a.recognise(kNone, false, 0); car.world.gear = 7;
+        car.drive(a, 10000);
+        CHECK(a.state() == hud::App::kDrawing);
+        car.kombi.state = 0x5C7C; a.take(car.state(0x5C7C), car.now); car.drive(a, 1000);
+        CHECK(a.code() == hud::kCodeInCluster && a.hudSeen() == hud::kHudInCluster && !car.shown(0x01));
+        const size_t quiet = car.commands(); car.drive(a, 20000);
+        CHECK(car.commands() == quiet);
+        car.kombi.state = 0x5C78; a.take(car.state(0x5C78), car.now); car.drive(a, 3000);
+        CHECK(a.state() == hud::App::kDrawing && a.gearDrawn() && car.shown(0x01));
+        // 0x0004 means nothing beside 0x0001
+        a.take(car.state(0x5C7D), car.now); car.kombi.state = 0x5C7D; car.drive(a, 20000);
+        CHECK(a.state() == hud::App::kDrawing);
+        car.kombi.state = 0x1C78; a.take(car.state(0x1C78), car.now); car.drive(a, 1000);
+        CHECK(a.code() == hud::kCodeHudOff);
+        // switched on again, and the cluster does not tell: found by asking once a minute
+        car.kombi.state = 0x5C78; car.drive(a, 62000);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+    {   // told by the size alone (an F33), whose word stays the old one
+        Lines log; Car car(extended(true)); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
+        car.drive(a, 10000);
+        const unsigned words = car.count(hud::kStateWord);
+        a.take(navSize(car, 226, 160), car.now); car.drive(a, 2000);
+        CHECK(a.code() == hud::kCodeInCluster && car.count(hud::kStateWord) > words);
+        car.drive(a, 10000);
+        a.take(navSize(car, 184, 94), car.now); car.drive(a, 3000);
+        CHECK(a.state() == hud::App::kDrawing);
+        // the same size again is no move
+        const size_t shows = car.count(0x229); a.take(navSize(car, 184, 94), car.now); car.drive(a, 20000);
+        CHECK(car.count(0x229) == shows);
+    }
+    {   // no state word and no size: where the fields would show is not known, so nothing is drawn
+        Lines log; Kombi k = extended(true); k.state = -1; Car car(k); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
+        car.drive(a, 600000);
+        CHECK(car.commands() == 0 && a.code() == hud::kCodeAsking && car.questions() < 25);
+        a.take(navSize(car, 184, 94), car.now); car.drive(a, 1000);
+        CHECK(a.state() == hud::App::kDrawing);
+    }
+    {   // "guidance active" itself sends the guidance to the cluster, and its end back: not to and fro all the time
+        Lines log; Car car(extended(true)); hud::App a(on(), car, log); a.recognise(kNone, false, 0);
+        size_t at = 0; unsigned shows = 0;
+        for (int i = 0; i < 6000; ++i) {
+            car.drive(a, 100);
+            for (; at < car.sent.size(); ++at) if (car.sent[at].fblock == hud::kNavStd) {
+                car.kombi.state = car.sent[at].data[0] ? 0x5C7C : 0x5C78; shows += car.sent[at].data[0];
+                a.take(car.state(unsigned(car.kombi.state)), car.now);
+            }
+        }
+        CHECK(shows >= 5 && shows <= 16);
+    }
+}
+
 // the file and the guards in a folder of their own
 void onFlash() {
     char dir[] = "/tmp/nbthud-cluster-XXXXXX";
@@ -332,6 +530,10 @@ int main() {
     type4Only();
     kinds();
     chinaF15();
+    limits();
+    drawsOnAll();
+    hiddenWhileDrawn();
+    guidanceMoves();
     onFlash();
     printf("%d cluster checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

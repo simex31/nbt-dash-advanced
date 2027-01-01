@@ -22,6 +22,7 @@
 #include <string.h>
 #include <string>
 #include "apps/nbt-hud/codes.hpp"
+#include "apps/nbt-hud/gear.hpp"
 #include "apps/nbt-hud/messages.hpp"
 
 namespace hud {
@@ -35,6 +36,8 @@ struct Cluster {
     Cluster(ClusterType t = kClusterUnknown, bool s = false, bool w = false) : type(t), slow(s), wide(w) {}
     // what a proven drawing holds for: another one of these has to prove itself again
     bool sameAs(const Cluster& o) const { return type == o.type && slow == o.slow; }
+    // a 6WA-extended's fields are where its guidance is, in the HUD or in the cluster
+    bool guidanceMoves() const { return type == k6waExtended || type == k6waFullOther; }
     // the bar and the shapes may go out without asking for an answer. That was only ever tried on a 6WA-full; on the
     // others every command asks for one, as nbt_cluster sends them
     bool startsTried() const { return type == k6waFull && !slow; }
@@ -93,6 +96,40 @@ const Layout k6wbHud = { 0x17, 0x1B, 0x1C, 0x1A, 0x35, 0x1F, 0x20, 2, 0, 0, fals
 
 inline const Layout& layoutOf(ClusterType t) {
     return t == k6waExtended ? kExtended : t == k6waFullOther ? kExtendedBar0B : t == k6wb ? k6wbHud : kF15;
+}
+
+// ---- where the layouts stand in their drawing areas ------------------------------------------------------------------
+
+// Every layout is made for the 6WA-full's area, where a HUD shows x 24 to 144 and y 0 to 113 (sport.hpp; the dial goes to x 148,
+// which the owner's F15 shows). On the others the same shapes are made smaller and moved: percent, and where 24,0 comes to
+struct Fit { int percent, x, y; };
+enum { kFitX0 = 24, kFitH = 113, kFitW = 124,             // the dial's right edge counts
+       kPlaneW = 176, kPlaneH = 116,                      // a 6WB HUD's area 1F on an F10, until it says itself
+       kFitLeast = 51 };                                  // smaller, and a line of 2 points would vanish
+
+// 6WA-extended: its HUD's area is 184 x 94, and BMW's own pictures, scaled as its owners found right, fill x 0 to 150 of it. The
+// top 6 rows are left out: clusters on transmission type 4 do not show them (nbt_cluster kSlowLower).
+// 6WB: what fits in area 1F. The texts reach into its top 28 percent (nbt_cluster hudXf, seen on an F10), so that is left free
+// while they are shown
+inline Fit fitFor(ClusterType t, int planeW, int planeH, bool texts) {
+    Fit f = {100, kFitX0, 0};
+    if (t == k6waExtended || t == k6waFullOther) { f.percent = 74; f.x = 12; f.y = 6; }
+    if (t == k6wb) {
+        const int top = texts ? planeH * 28 / 100 : 1, high = planeH - top - (texts ? 5 : 2);
+        f.percent = high * 100 / kFitH;
+        if (f.percent > (planeW - 8) * 100 / kFitW) f.percent = (planeW - 8) * 100 / kFitW;
+        if (f.percent > 100) f.percent = 100;
+        f.x = (planeW - kFitW * f.percent / 100) / 2; f.y = top;
+    }
+    return f;
+}
+inline Shape fitted(const Shape& s, const Fit& f) {
+    Shape out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const Point p = {f.x + ((s[i].x - kFitX0) * f.percent + 50) / 100, f.y + (s[i].y * f.percent + 50) / 100};
+        if (out.empty() || out.back().x != p.x || out.back().y != p.y) out.push_back(p);
+    }
+    return out;
 }
 
 // ---- the cluster's answers -----------------------------------------------------------------------------------------

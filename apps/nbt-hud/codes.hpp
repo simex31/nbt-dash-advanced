@@ -7,7 +7,7 @@ namespace hud {
 enum Code {
     kCodeNotRunning = 0, kCodeStarting, kCodeListening, kCodeDrawing, kCodePhone, kCodeOthers, kCodeNoRpm,
     kCodeRpmStale, kCodeRefused, kCodeNoLink, kCodeStopped, kCodeHmiDown, kCodeNoAnswer, kCodeHudOff,
-    kCodeAsking, kCodeNoCluster, kCodeNoHud, kCodeNotSaved, kCodeCount
+    kCodeAsking, kCodeNoCluster, kCodeNoHud, kCodeNotSaved, kCodeInCluster, kCodeCount
 };
 // the cluster, as cluster=N asked=N hud=N in the same line, for HUD settings: its type (cluster.hpp finds it), whether it was
 // asked in this start, and what is known of its HUD

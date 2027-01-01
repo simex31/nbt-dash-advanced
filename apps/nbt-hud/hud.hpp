@@ -259,7 +259,7 @@ public:
            kStartMatchMs = 500 };   // a bar sent as a Start gets no answer: a later one is somebody else's (answers take 223 ms)
 
     Terminal() : kombi_(kKombiUsual), kombiSure_(false), inst_(0), slow_(false), starts_(true), trusted_(false), notNow_(false), noStateWord_(false), taken_(0),
-                 stateAskedMs_(-1), hudPower_(-1), hudSaid_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
+                 navW_(0), navH_(0), sizeNewer_(false), moves_(0), stateAskedMs_(-1), hudPower_(-1), hudSaid_(-1), hudState_(0x10000), next_(0), matchedMs_(0), matchedTest_(-1), yieldUntil_(0), lastForeign_(-1), burstStart_(-1),
                  burstCount_(0), acks_(0), errors_(0), streak_(0), foreign_(0), sent_(0), lastAckMs_(-1), lastAnswerMs_(-1000),
                  drewMs_(-1), drewBeforeMs_(-1), bars_(0), waitsFrom_(-1),
                  barStarts_(false), barErrorSaid_(false), barConfirmed_(0),
@@ -309,6 +309,17 @@ public:
 
     // one message of FBlock 0x82 from anyone
     void take(const In& m, long long now, Log& log) {
+        // the size the cluster gives the navigation whenever a 6WA-extended's guidance moves between the HUD (184 x 94) and the
+        // cluster (226 x 160): [01][height][width] (nbt_cluster navSize, an F82)
+        if (m.fblock == kNavStd && m.fkt == kNavSize && m.op == kOpSetGet && m.src == kombi_ && m.data.size() >= 5) {
+            const int h = m.data[1] << 8 | m.data[2], w = m.data[3] << 8 | m.data[4];
+            if (h < 40 || h > 400 || w < 80 || w > 600 || (w == navW_ && h == navH_)) return;
+            navW_ = w; navH_ = h; sizeNewer_ = true; ++moves_;
+            char line[80];
+            snprintf(line, sizeof line, "the navigation's drawing area is %d x %d now", w, h);
+            log.line(line);
+            return;
+        }
         if (m.fblock != kTerminal || (m.inst != 0 && m.inst != kScanHudInst)) return;
         if ((m.src & 0xFF00u) != 0x0100u) return;            // only the cluster answers (0101, 0102 in some cars)
         if (m.inst == kScanHudInst && inst_ != kScanHudInst) {
@@ -345,6 +356,7 @@ public:
             const int on = (v & kHudOnBit) ? 1 : 0;
             if (v == hudState_ && (hudPower_ == on || asked)) return;
             if (hudPower_ == 0 && on) forgetRefusals();          // what it refused while it was off says nothing
+            if ((v ^ hudState_) & kPlaceBits) { sizeNewer_ = false; ++moves_; }
             hudState_ = v; hudSaid_ = on;
             // Nobody has read the answer of a 6WA-full to this question yet. An "off" counts there once the bit was seen set,
             // or when the cluster tells it by itself: a word that means something else must not empty a HUD that works
@@ -498,7 +510,15 @@ public:
     void neverSent(unsigned n) {
         for (unsigned i = 0; i < n && i < unsigned(kPend); ++i) pend_[(next_ - 1 - i) % kPend].valid = false;
     }
-    void forgetHudPower() { hudPower_ = -1; hudState_ = 0x10000; hudSaid_ = -1; }
+    void forgetHudPower() { hudPower_ = -1; hudState_ = 0x10000; hudSaid_ = -1; navW_ = navH_ = 0; sizeNewer_ = false; }
+    // where a 6WA-extended shows the guidance, and with it our fields: 0 the HUD, 1 the cluster itself, -1 not known. Bit 0x0004 of
+    // the state word means the cluster, unless 0x0001 is set as well (logisk). An F33 tells no new word when the guidance
+    // moves, only the size: the newer one counts (nbt_cluster placeWord)
+    int place() const {
+        const int bySize = navW_ ? (navW_ <= 200 && navH_ <= 120 ? 0 : 1) : -1;
+        return sizeNewer_ || hudState_ > 0xFFFFu ? bySize : (hudState_ & 0x0005) == 0x0004 ? 1 : 0;
+    }
+    unsigned moves() const { return moves_; }       // how often that may have changed
     int hudSaid() const { return hudSaid_; }        // what the state word last said: -1 nothing, 0 off, 1 on
     bool notNow() const { return notNow_; }         // our commands on transmission type 0 refused with error 41
     bool noStateWord() const { return noStateWord_; }
@@ -577,7 +597,7 @@ private:
         }
         return false;
     }
-    enum { kNoSuchOp = 0x04, kAreas = 64, kStateAnswerMs = 6000 };
+    enum { kNoSuchOp = 0x04, kAreas = 64, kStateAnswerMs = 6000, kPlaceBits = 0x4005 };
     static bool isShape(uint16_t fkt) { return fkt == 0x21D || fkt == 0x20E; }
     bool startedLately(uint16_t fkt, long long now) const {
         for (unsigned i = 0; i < kPend; ++i)
@@ -630,6 +650,9 @@ private:
     bool notNow_, noStateWord_;
     unsigned long long taken_;           // bit n: a command for area n was carried out
     unsigned refusedAt_[kAreas];
+    int navW_, navH_;                    // the navigation's drawing area, 0 not told
+    bool sizeNewer_;                     // ... after the state word last changed
+    unsigned moves_;
     long long stateAskedMs_;             // -1: not asked, or answered
     int hudPower_;                       // C01 bit 0x4000: -1 unknown, 0 off, 1 on
     int hudSaid_;                        // the same, also where it is not taken for sure
@@ -683,6 +706,18 @@ inline Out bar(uint16_t kombi, unsigned area, int value, bool ack) {
     Out m = terminal(kombi, 0x227, b);
     if (!ack) m.op = kOpStart;
     return m;
+}
+// the bar's range, 0 to 255: BMW's navigation sets it when it makes its areas, and where it never did the bar stays an empty
+// frame (nbt_cluster barRange)
+inline Out barRange(uint16_t kombi, unsigned area) {
+    static const uint8_t range[] = {1, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 1, 0};
+    std::vector<uint8_t> b; put16(b, area); b.insert(b.end(), range, range + sizeof range);
+    return terminal(kombi, 0x229, b);
+}
+// a 6WB HUD's guiding step: 2 puts the number left of the drawing, 1 would move its unit under the small symbol
+inline Out guidingStep(uint16_t kombi, unsigned area, uint8_t step) {
+    std::vector<uint8_t> b; put16(b, area); put16(b, area); b.push_back(step);
+    return terminal(kombi, 0xC07, b);
 }
 // the colour HUD's texts in UTF-16BE: [area][00][text][00 00] (SFGtoha's F15 showed the distance so)
 inline Out textUtf16(uint16_t kombi, unsigned area, const std::string& ascii) {
@@ -784,6 +819,10 @@ public:
            kRestMs = 3000,       // an area hidden and shown again at once can stay dark (nbt-aacp, PR 462)
            kTestSumMs = 3000,    // and counts the answers so long after its drawing
            kAgainAfterMs = 30000,// the rpm was away for so long: the ignition was off, the cluster is asked again
+           kStateAgainMs = 60000,// a HUD said to be off: asked again so often, not every cluster tells the change
+           kMovedMs = 300,       // the guidance moved: drawn again so much later
+           kMovedRestMs = 10000, // and not more often than this
+           kHoldMs = 5000, kHoldMaxMs = 60000,   // it moved away as soon as we drew: a longer pause each time
            kSlowEveryMs = 1000,  // on transmission type 4 answers take up to 3.3 s: fewer commands there
            kSlowDialEveryMs = 3000, kSlowAnswerMs = 10000, kSlowLateMs = 6000,
            kNoticeMs = 1000 };   // nbt_cluster looks every 100 ms, we too: it may have drawn before we noticed
@@ -792,7 +831,8 @@ public:
 
     App(const Options& o, Sink& sink, Log& log)
         : o_(o), sink_(sink), log_(log), cluster_(k6waFull), l_(&kF15), store_(0), recognises_(false), saveTried_(false),
-          wasDown_(false), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
+          wasDown_(false), planeW_(kPlaneW), planeH_(kPlaneH), planePair_(false), planeShown_(0), moves_(0), againMs_(-1), movedMs_(-1),
+          holdMs_(0), holdUntil_(-1), stateMs_(-1), state_(kListening), shown_(false), linkSince_(-1), lastDraw_(-1),
           lastRefresh_(-1), shownRpm_(), shownBar_(-1), guidanceOn_(false), gets_(0), lastGet_(-1),
           drawingSince_(-1), navMs_(-1), quietSince_(-1), routeText_(false),
           drawn_(0), gearSeen_(0), gear_(0), modeSeen_(0), driveMode_(0), shownAt_(-1), answer_(kAwaited),
@@ -928,22 +968,28 @@ public:
         } else if (navMs_ >= 0 && now - navMs_ >= kNavHoldMs) { navMs_ = -1; term_.forgetOthers(); }
         tryAgain(now);
         const char* why = 0;
-        bool phone = false, others = false, askAll = false;
+        bool phone = false, others = false, askOther = false, askState = false;
         if (!w.linkUp) why = "no MOST link";
         else if (w.hmiDown) why = "iDrive is restarting";
         else if (w.settling) why = "just switched on";
         else if (term_.refused() && !term_.hudOff()) {
             why = "the cluster refuses our commands";
-            askAll = looksOther() && navMs_ < 0 && !term_.othersDraw(now) && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
+            askOther = looksOther() && navMs_ < 0 && !term_.othersDraw(now) && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
         }
         else if (navMs_ >= 0) { why = "the phone guides"; phone = true; }
         else if (term_.othersDraw(now)) { why = "someone else draws"; others = true; }
-        else if (term_.hudOff()) why = "HUD is switched off";    // after those two: their fields are not hidden
+        else if (term_.hudOff()) {                               // after those two: their fields are not hidden
+            why = "HUD is switched off";
+            if (stateMs_ < 0) stateMs_ = now;
+            const bool due = term_.moves() != moves_ || now - stateMs_ >= kStateAgainMs;
+            askState = recognises_ && cluster_.type != k6waFull && rec_.known() && feed_.rpmMs() >= 0 && now - feed_.rpmMs() <= kFreshMs;
+            if (askState && due) { moves_ = term_.moves(); stateMs_ = now; rec_.wantState(); }
+        }
         else if (feed_.rpmMs() < 0) why = "no rpm heard yet";
         else if (now - feed_.rpmMs() > kFreshMs) why = "rpm not fresh";
-        if (recognises_ && (!why || askAll)) {
+        if (recognises_ && (!why || askOther || askState)) {
             const char* const cluster = askCluster(now);
-            if (!why || !term_.refused()) why = cluster;     // other fields than those it refused
+            if (!why || (askOther && !term_.refused())) why = cluster;     // other fields than those it refused
         }
         if (why) {
             // iDrive down or no link: send nothing at all, the state is lost anyway
@@ -1014,6 +1060,7 @@ public:
         if (!strcmp(why_, kWhyUnknown)) return kCodeNoCluster;
         if (!strcmp(why_, kWhyNoHud)) return kCodeNoHud;
         if (!strcmp(why_, kWhyNotSaved)) return kCodeNotSaved;
+        if (!strcmp(why_, kWhyInCluster)) return kCodeInCluster;
         return kCodeStarting;
     }
 
@@ -1022,6 +1069,7 @@ public:
     Asked asked() const { return !recognises_ || rec_.known() ? kAskedKnown : rec_.gaveUp() ? kAskedNoAnswer : rec_.looked() ? kAskedNow : kAskedNot; }
     HudSeen hudSeen() const {
         if (clusterShown() && !hasHud(cluster_.type)) return kHudNone;
+        if (cluster_.type == k6waExtended && term_.hudSaid() == 1 && term_.place() == 1) return kHudInCluster;
         return term_.hudSaid() < 0 ? kHudNotSaid : term_.hudSaid() ? kHudOn : kHudOff;
     }
 
@@ -1030,7 +1078,7 @@ private:
     static const char* const kWhyUnknown;
     static const char* const kWhyNoHud;
     static const char* const kWhyNotSaved;
-    static const char* const kWhyNotYet;
+    static const char* const kWhyInCluster;
 
     void useLayout() {
         l_ = &layoutOf(cluster_.type);
@@ -1060,8 +1108,40 @@ private:
             useLayout();
         }
         if (!keep(c)) return kWhyNotSaved;
-        if (c.type != k6waFull) return hasHud(c.type) ? kWhyNotYet : kWhyNoHud;   // the other HUDs come next
-        return hasHud(c.type) ? 0 : kWhyNoHud;
+        int w = kPlaneW, h = kPlaneH;
+        rec_.planeSize(w, h);
+        if (w != planeW_ || h != planeH_ || rec_.planePair() != planePair_) {
+            if (shown_ && cluster_.type == k6wb) hide(now);
+            planeW_ = w; planeH_ = h; planePair_ = rec_.planePair();
+        }
+        if (!hasHud(c.type)) return kWhyNoHud;
+        return cluster_.guidanceMoves() ? guidancePlace(now) : 0;
+    }
+    // A 6WA-extended shows our fields where it shows the guidance: in its HUD or in the cluster itself. nbt-hud draws for the HUD,
+    // so nothing is sent while the guidance is in the cluster or its place is not known
+    const char* guidancePlace(long long now) {
+        if (term_.moves() != moves_) {
+            moves_ = term_.moves();
+            if (term_.place() == 0 && shown_) againMs_ = now + kMovedMs;
+            rec_.wantState();                                // not every cluster tells the word by itself
+        }
+        const int place = term_.place();
+        // whether the F15 made for China has such a word is not known: without one it is drawn, as a 6WA-full is
+        if (place < 0) return cluster_.type == k6waExtended ? kWhyAsking : 0;
+        if (place == 1) {
+            if (shown_) {                                    // it went there while, perhaps because, we drew
+                holdMs_ = !holdMs_ || now - shownAt_ > 2 * kHoldMaxMs ? int(kHoldMs) : holdMs_ * 2 > kHoldMaxMs ? int(kHoldMaxMs) : holdMs_ * 2;
+                holdUntil_ = now + holdMs_;
+            }
+            return kWhyInCluster;
+        }
+        if (now < holdUntil_) return kWhyInCluster;
+        // what was drawn before stays at the other place (an F82): all of it again, once it has settled
+        if (againMs_ >= 0 && now >= againMs_ && (movedMs_ < 0 || now - movedMs_ >= kMovedRestMs)) {
+            againMs_ = -1; movedMs_ = now;
+            if (shown_) hide(now, true);
+        }
+        return 0;
     }
     // the type on flash, only when it is another one than there. Another kind is written before it is drawn: its proofs must
     // not be taken for this one's after a restart
@@ -1149,6 +1229,7 @@ private:
         send(l_->bothCodings || cluster_.slow ? textUtf16(k, l_->street, text) : textLatin1(k, l_->street, text), now);
     }
     void subs(bool on, long long now) {
+        if (!l_->subCount) send(visible(term_.kombi(), l_->bar, on && !barHidden_), now);
         for (size_t i = 0; i < l_->subCount; ++i)
             send(visible(term_.kombi(), l_->subs[i], on && !(barHidden_ && l_->subs[i] == l_->bar) &&
                          !(frameSwapped_ && (l_->subs[i] == kJunctionUnit || l_->subs[i] == kJunctionBar))), now);   // frame 3's own
@@ -1156,17 +1237,26 @@ private:
     // the fields we use made visible, the arrow pair emptied (a ghost of the last turn must not stand beside the rpm)
     void show(long long now) {
         const uint16_t k = term_.kombi();
-        barHidden_ = false;
+        barHidden_ = false; planeShown_ = 0;
+        if (l_->guidance) { send(guidance(k, true), now); guidanceOn_ = true; }   // before the fields, as nbt_cluster
+        if (cluster_.type == k6wb) {
+            // what BMW last drew is off: the top line's picture (its "ghost arrow"), the small symbol, its near arrow and the lanes
+            static const unsigned theirs[] = {0x18, 0x19, 0x1D, 0x1E, 0x20, 0x21, 0x22, 0x23, 0x24, 0x1F};
+            for (size_t i = 0; i < sizeof theirs / sizeof *theirs; ++i) send(visible(k, theirs[i], false), now);
+        }
         send(clear(k, l_->drawA), now); send(clear(k, l_->drawB), now);
         line("", now);
-        send(visible(k, l_->area, true), now);
+        const bool frameLast = cluster_.type == k6wb;         // BMW shows it once the rest is in
+        if (!frameLast) send(visible(k, l_->area, true), now);
         send(visible(k, l_->dist, true), now);
         send(visible(k, l_->unit, true), now);
         send(visible(k, l_->street, true), now);
         shownStreet_.clear();
+        if (!cluster_.startsTried()) send(barRange(k, l_->bar), now);
         subs(true, now);
         number(l_->unit, "rpm", now);
-        if (o_.guidanceActive) { send(guidance(k, true), now); guidanceOn_ = true; }
+        if (frameLast) { send(guidingStep(k, l_->area, 2), now); send(visible(k, l_->area, true), now); }
+        if (o_.guidanceActive && !guidanceOn_) { send(guidance(k, true), now); guidanceOn_ = true; }
         shown_ = true; shownRpm_.clear(); shownBar_ = -1; lastRefresh_ = now; lastDraw_ = -1;
         routeText_ = false; drawn_ = 0; shownAt_ = now; sportTextHidden_ = false;
         for (int i = 0; i < kTestCount; ++i) { test_[i].asked = test_[i].drawn = test_[i].summed = false; }
@@ -1303,6 +1393,7 @@ private:
     // one step of the area tests, with the send queue empty. True when something was sent
     bool testStep(long long now) {
         // untick cleanups first so switching between wide tests frees 15/16 right away
+        if (cluster_.type != k6waFull) return false;          // areas of the 6WA-full, something else on the others
         for (int i = 0; i < kTestCount; ++i) {
             if (!test_[i].on && test_[i].drawn) { eraseTest(i, now, true); return true; }
             if (!test_[i].on) test_[i].asked = false;
@@ -1379,27 +1470,46 @@ private:
     }
     void drawInArrow(const std::vector<Shape>& shapes, int key, bool ack, long long now) {
         const uint16_t k = term_.kombi();
+        const Fit f = fit();
+        if (cluster_.type == k6wb) { drawPlane(shapes, now); drawn_ = key; redraw_ = false; return; }
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
             send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);   // no line, BMW's white
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], ack), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), fitted(shapes[i], f), ack), now);
             send(swap(k, from, to, ack), now);
         }
         send(clear(k, l_->drawA), now);
         if (!drawn_) send(visible(k, l_->drawB, true), now);   // at once, not with the next refresh
         drawn_ = key; redraw_ = false;
     }
+    Fit fit() const { return fitFor(cluster_.type, planeW_, planeH_, o_.gear != 'D'); }
+    // A 6WB's HUD shows every shape as it comes, so they go into an area that is not seen: 20 while 1F is, and the other way
+    // round. Where 20 is not as large as 1F, into 1F hidden meanwhile. A phone's route shows 1F itself and hides 20 (nbt_cluster)
+    void drawPlane(const std::vector<Shape>& shapes, long long now) {
+        const uint16_t k = term_.kombi();
+        const Fit f = fit();
+        const unsigned to = planePair_ && planeShown_ == l_->drawA ? l_->drawB : l_->drawA, was = planeShown_;
+        if (was == to) send(visible(k, to, false), now);
+        send(clear(k, to), now);
+        send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now);
+        for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), fitted(shapes[i], f), true), now);
+        send(visible(k, to, true), now);
+        if (was && was != to) send(visible(k, was, false), now);
+        planeShown_ = to;
+    }
     // design C, the same way: first what is seen, then the other area. The colour and "no line" stay with an area over a
     // clear (nbt_cluster sends them when they change), so they go out with the first drawing only
     void drawDial(int key, long long now) {
         const uint16_t k = term_.kombi();
         const std::vector<Shape> shapes = dialShapes(lit_, gear_);
+        const Fit f = fit();
+        if (cluster_.type == k6wb) { drawPlane(shapes, now); drawn_ = key; dialMs_ = now; redraw_ = false; return; }
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
             if (drawn_ < kDialKey || drawn_ >= kSportKey || redraw_) { send(style(k, 0x219, to, 0), now); send(style(k, 0x21B, to, 4), now); }
-            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), shapes[i], confirmed_), now);
+            for (size_t i = 0; i < shapes.size(); ++i) send(polygon(k, to, unsigned(i), fitted(shapes[i], f), confirmed_), now);
             send(swap(k, from, to, confirmed_), now);
         }
         send(clear(k, l_->drawA), now);
@@ -1410,7 +1520,15 @@ private:
     // Always ends in 05 with 04 cleared (as drawGear/drawDial), so a phone route's first arrow into 04 never overlaps Sport.
     void drawSport(int key, long long now) {
         const uint16_t k = term_.kombi();
-        const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_);
+        // only the colour 04 is known on every cluster (white, orange at night)
+        const std::vector<ColouredShape> shapes = sportShapes(lit_, o_.maxRpm, gear_, driveMode_, cluster_.type != k6waFull);
+        const Fit f = fit();
+        if (cluster_.type == k6wb) {
+            std::vector<Shape> plain;
+            for (size_t i = 0; i < shapes.size(); ++i) plain.push_back(shapes[i].shape);
+            drawPlane(plain, now); drawn_ = key; dialMs_ = now; redraw_ = false;
+            return;
+        }
         for (int pass = 0; pass < 2; ++pass) {
             const unsigned to = pass ? l_->drawB : l_->drawA, from = pass ? l_->drawA : l_->drawB;
             send(clear(k, to), now);
@@ -1421,7 +1539,7 @@ private:
                     curColour = shapes[i].colour;
                     send(style(k, 0x21B, to, shapes[i].colour), now);
                 }
-                send(polygon(k, to, unsigned(i), shapes[i].shape, confirmed_), now);
+                send(polygon(k, to, unsigned(i), fitted(shapes[i].shape, f), confirmed_), now);
             }
             send(swap(k, from, to, confirmed_), now);
         }
@@ -1450,6 +1568,7 @@ private:
     }
     // the drawing wanted now: 0 none, a gear's letter (B), the dial (C), or Sport (D)
     int wanted() {
+        if (fit().percent < kFitLeast) return 0;                // a drawing area too small for any of it
         if (o_.gear == 'B') return gear_;
         if (o_.gear != 'C' && o_.gear != 'D') return 0;
         const bool sport = o_.gear == 'D';
@@ -1491,11 +1610,14 @@ private:
         drawn_ = 0; redraw_ = false;
         if (term_.othersDrewOnceSince(now - kNoticeMs)) return;
         const uint16_t k = term_.kombi();
-        send(visible(k, l_->drawA, false), now); send(visible(k, l_->drawB, true), now);
+        send(visible(k, l_->drawA, false), now); send(visible(k, l_->drawB, cluster_.type != k6wb), now);
+        planeShown_ = 0;
         send(clear(k, l_->drawA), now); send(clear(k, l_->drawB), now);
     }
     void eraseGear(long long now) {
         if (!drawn_) return;
+        if (planeShown_) send(visible(term_.kombi(), planeShown_, false), now);
+        planeShown_ = 0;
         send(clear(term_.kombi(), l_->drawA), now); send(clear(term_.kombi(), l_->drawB), now);
         drawn_ = 0; redraw_ = false;
     }
@@ -1521,12 +1643,15 @@ private:
         if (guidanceOn_) log_.line("route guidance active stays: someone else draws");
         guidanceOn_ = false; shown_ = false; routeText_ = false; drawn_ = 0; redraw_ = false;
         eraseTests(now, false);
-        hideBar(false, now);                        // their bar, which we had hidden for the dial; draws nothing
+        if (cluster_.type == k6waFull) hideBar(false, now);   // the others' navigation shows its bar itself
+        barHidden_ = false;                         // their bar, which we had hidden for the dial; draws nothing
         log_.line("HUD fields left to who draws now");
     }
     // as nbt_cluster's hide6wa: texts emptied, our fields hidden, the container last
-    void hide(long long now) {
+    // again: shown anew at once, so the guidance stays active
+    void hide(long long now, bool again = false) {
         const uint16_t k = term_.kombi();
+        if (cluster_.type == k6wb) send(visible(k, l_->area, false), now);   // as BMW's controller: the frame first
         number(l_->dist, "", now);
         number(l_->unit, "", now);
         if (routeText_ || !shownStreet_.empty()) { line("", now); routeText_ = false; }
@@ -1538,8 +1663,8 @@ private:
         barHidden_ = false;
         send(visible(k, l_->dist, false), now);
         send(visible(k, l_->unit, false), now);
-        send(visible(k, l_->area, false), now);
-        if (guidanceOn_) {
+        if (cluster_.type != k6wb) send(visible(k, l_->area, false), now);
+        if (guidanceOn_ && !again) {
             // our 00 would close the HUD on the iDrive navigation's arrows while its own route still runs
             if (term_.othersDrewLately(now)) log_.line("route guidance active stays: the iDrive navigation drew lately");
             else send(guidance(k, false), now);
@@ -1564,7 +1689,7 @@ private:
             send(visible(k, l_->unit, true), now);
             if (!shownStreet_.empty()) send(visible(k, l_->street, true), now);
             subs(true, now);
-            if (drawn_) send(visible(k, l_->drawB, true), now);
+            if (drawn_) send(visible(k, cluster_.type == k6wb ? planeShown_ : l_->drawB, true), now);
             if (test_[kTestFrame1].drawn) send2(visible(k, kWideA, true), visible(k, kWideB, true), now, kTestFrame1);
             if (frameSwapped_) send2(visible(k, kFrame3, true), visible(k, kWideA, true), now, kTestFrame3);   // over frame 1
             shownRpm_.clear(); shownBar_ = -1;
@@ -1629,6 +1754,12 @@ private:
     Cluster stored_;                                // on flash
     ClusterStore* store_;
     bool recognises_, saveTried_, wasDown_;
+    int planeW_, planeH_; bool planePair_;          // a 6WB HUD's drawing area, and whether 20 is the same size as 1F
+    unsigned planeShown_;                           // which of the two is seen, 0 none
+    unsigned moves_;                                // Terminal::moves() as last looked at
+    long long againMs_, movedMs_;                   // the fields are due to be shown again, and last were
+    long long holdMs_, holdUntil_;                  // a 6WA-extended that takes the guidance away from the HUD when we draw
+    long long stateMs_;                             // when the HUD's state was last asked for because it is off
     VehicleFeed feed_;
     Terminal term_;
     State state_;
@@ -1674,7 +1805,7 @@ private:
 const char* const App::kWhyAsking = "asking which cluster this is";
 const char* const App::kWhyUnknown = "the cluster was not recognised";
 const char* const App::kWhyNoHud = "this car has no head-up display";
-const char* const App::kWhyNotYet = "nothing is drawn on this cluster yet";
+const char* const App::kWhyInCluster = "the guidance is in the cluster, not in the HUD";
 const char* const App::kWhyNotSaved = "the cluster's type could not be kept";
 
 }

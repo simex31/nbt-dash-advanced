@@ -288,10 +288,11 @@ bool openMost(FileLog& log) {
         log.line(line);
     }
     // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
-    // else draws). No Set, no notification request, nothing else is registered
+    // else draws), and the size a 6WA-extended gives the navigation when the guidance moves. No Set, no notification request, nothing else is registered
     if (!g_most.addLinkListener(&onLink, NULL) || !g_most.setTap(&onAny, NULL) ||
         !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
-        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
+        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL) ||
+        !g_most.addRoute(hud::kNavStd, most::kAny, hud::kNavSize, most::kAny, &onMessage, NULL)) {
         log.line("MOST routes could not be added");
         return false;
     }

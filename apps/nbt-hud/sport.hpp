@@ -225,15 +225,17 @@ inline void pushSportGlyph(std::vector<ColouredShape>& out, uint8_t colour, char
 }
 
 // the whole Sport HUD drawing, ordered by colour so style changes are minimal (3 calls)
-inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0) {
+// oneColour: on a cluster whose colours are not known but for 04 the unlit band is a thin line along its lower edge, as the dial's
+inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0, bool oneColour = false) {
     const int maxK = maxRpm >= 7500 ? 8 : maxRpm >= 6500 ? 7 : 6;
     std::vector<ColouredShape> out;
     // 1. unlit background track (1 smooth curved outline)
-    pushColoured(out, kSportTrackColour, sportRibbon(0.0, double(maxK), 0.0, double(kSportThick), maxK));
+    pushColoured(out, oneColour ? kSportInkColour : kSportTrackColour,
+                 sportRibbon(0.0, double(maxK), oneColour ? double(kSportThick - 3) : 0.0, double(kSportThick), maxK));
     // 2. active rpm fill (1 smooth curved outline)
     if (lit > 0) {
         const double r = double(lit) * double(maxK) / double(kSportSteps);
-        pushColoured(out, kSportFillColour, sportRibbon(0.0, r, 0.0, double(kSportThick), maxK));
+        pushColoured(out, oneColour ? kSportInkColour : kSportFillColour, sportRibbon(0.0, r, 0.0, double(kSportThick), maxK));
     }
     // 3. top border rail + ticks
     sportRail(out, maxK);
