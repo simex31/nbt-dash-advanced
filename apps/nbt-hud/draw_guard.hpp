@@ -12,7 +12,7 @@
 //   - at the service's start, a "draw-attempt" left without "draw-proven" means the last drawing did not reach 2
 //     minutes: the head unit went down, or the car was switched off, while it drew. The HUD rpm is then switched off
 //     (the "draw" file removed) and the attempt cleared, so switching it on again gives it one more try.
-// The installer removes both marks when it installs, so a new build proves its drawing again.
+// The installer removes both marks when it installs, so a new build proves its drawing again. So does another cluster.
 #ifndef APPS_NBT_HUD_DRAW_GUARD_HPP
 #define APPS_NBT_HUD_DRAW_GUARD_HPP
 
@@ -70,6 +70,16 @@ public:
         proven_ = true;
         clearAttempt();
         return true;
+    }
+
+    // another cluster than the one this was proven on (cluster_store.hpp): it has to prove itself again. False: a mark stayed
+    bool reset() {
+        unlink(p_.attempt);
+        unlink(p_.proven);
+        page_guard::sync_directory(p_.directory);
+        proven_ = armed_ = false;
+        tries_ = 0; drawnMs_ = 0; lastMs_ = -1;
+        return page_guard::absent(p_.attempt) && page_guard::absent(p_.proven);
     }
 
     bool proven() const { return proven_; }

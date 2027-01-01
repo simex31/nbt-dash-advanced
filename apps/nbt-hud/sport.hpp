@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Sport HUD layout (design D): an M-style curved hockey-stick rev band with scale numbers, large gear, divider line
-// and live driving mode (driving.mode, no static text) inside the arrow's drawing area of 207 x 152 (gear.hpp).
+// and live driving mode (driving.mode, no static text) in the arrow's drawing area (gear.hpp).
 // While Sport is active, BMW's distance bar and rpm texts are hidden/emptied so the whole drawing area is clear.
+//
+// Everything stays inside x 24 to 144 and y 0 to 113. The area is 207 x 152, but a HUD shows less of it: an F11's showed x 24 to
+// 144, and on an F10 a sign was whole down to y 115 (docs/FINDINGS.md). Until 0.7.3 Sport went from x 10 to 201 and y 13 to 126.
 //
 // All rev-band and rail pieces are convex quads; all closed-loop digits/letters are split into overlapping simple
 // polygons (like gear.hpp, zero self-touching slits) so every shape stays safe on the cluster's polygon rasterizer.
@@ -25,15 +28,21 @@ enum {
     kSportTrackColour = 0x0D,  // unlit rev band
     kSportFillColour = 0x02,   // lit rev band (orange)
     kSportInkColour = 0x04,    // rail, ticks, digits, gear, divider, mode label
-    // hockey-stick geometry inside 207 x 152: diagonal leg from (x0, y0) to bend (xb, yt), then horizontal to (x1, yt)
-    kSportX0 = 14, kSportY0 = 56,
-    kSportXb = 52, kSportYt = 18,
-    kSportScaleX1 = 60,        // x of tick & digit '1', cleanly clear of the diagonal leg
-    kSportX1 = 196,
-    kSportThick = 12,
+    // what a HUD shows of the drawing area
+    kSeenX0 = 24, kSeenX1 = 144, kSeenY0 = 0, kSeenY1 = 113,
+    // hockey-stick geometry inside it: diagonal leg from (x0, y0) to bend (xb, yt), then horizontal to (x1, yt)
+    kSportX0 = 28, kSportY0 = 42,
+    kSportXb = 52, kSportYt = 10,
+    kSportScaleX1 = 57,        // x of tick & digit '1', cleanly clear of the diagonal leg
+    kSportX1 = 139,            // the last digit's right half and the rail's end stand past it
+    kSportThick = 11,
     kSportRailGap = 3,
     kSportRailThick = 2,
-    kSportTick = 5
+    kSportTick = 5,
+    kSportDigitY = kSportYt + kSportThick + 5,
+    kSportGearY = 41, kSportGearPercent = 57, kSportLetterPercent = 40,
+    kSportLineY = 92, kSportModeY = 99,
+    kSportMidX = 92            // the gear's and the mode's middle: below the level part, and COMFORT+ still fits
 };
 
 struct ColouredShape {
@@ -216,44 +225,49 @@ inline void pushSportGlyph(std::vector<ColouredShape>& out, uint8_t colour, char
 }
 
 // the whole Sport HUD drawing, ordered by colour so style changes are minimal (3 calls)
-inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0) {
+// oneColour: on a cluster whose colours are not known but for 04 the unlit band is a thin line along its lower edge, as the dial's
+inline std::vector<ColouredShape> sportShapes(int lit, int maxRpm, char gear, int driveMode = 0, bool oneColour = false, char letter = 0) {
     const int maxK = maxRpm >= 7500 ? 8 : maxRpm >= 6500 ? 7 : 6;
     std::vector<ColouredShape> out;
     // 1. unlit background track (1 smooth curved outline)
-    pushColoured(out, kSportTrackColour, sportRibbon(0.0, double(maxK), 0.0, double(kSportThick), maxK));
+    pushColoured(out, oneColour ? kSportInkColour : kSportTrackColour,
+                 sportRibbon(0.0, double(maxK), oneColour ? double(kSportThick - 3) : 0.0, double(kSportThick), maxK));
     // 2. active rpm fill (1 smooth curved outline)
     if (lit > 0) {
         const double r = double(lit) * double(maxK) / double(kSportSteps);
-        pushColoured(out, kSportFillColour, sportRibbon(0.0, r, 0.0, double(kSportThick), maxK));
+        pushColoured(out, oneColour ? kSportInkColour : kSportFillColour, sportRibbon(0.0, r, 0.0, double(kSportThick), maxK));
     }
     // 3. top border rail + ticks
     sportRail(out, maxK);
     // 4. scale digits 0..maxK evenly aligned under the rail ticks
     const int dw = maxK >= 8 ? 8 : 9, dh = 10;
-    pushSportGlyph(out, kSportInkColour, '0', kSportX0 + 8, kSportY0 + 12, dw, dh);
+    pushSportGlyph(out, kSportInkColour, '0', kSportX0 + 7, kSportY0 + 11, dw, dh);
     for (int k = 1; k <= maxK; ++k) {
         const double u = double(k - 1) / double(maxK - 1);
         const int x = int(floor(kSportScaleX1 + (kSportX1 - kSportScaleX1) * u + 0.5)) - dw / 2;
-        pushSportGlyph(out, kSportInkColour, char('0' + k), x, kSportYt + kSportThick + 6, dw, dh);
+        pushSportGlyph(out, kSportInkColour, char('0' + k), x, kSportDigitY, dw, dh);
     }
     // 5. large gear centred below the horizontal part of the band
-    const int midX = (kSportScaleX1 + kSportX1) / 2;
-    const int gearPct = 55;
-    const int gw = 40 * gearPct / 100;
-    const std::vector<Shape> gs = gearShapes(gear, midX - gw / 2, 54, gearPct);
+    const int midX = kSportMidX;
+    const int gw = 40 * kSportGearPercent / 100;
+    const std::vector<Shape> gs = gearShapes(gear, midX - gw / 2, kSportGearY, kSportGearPercent);
     for (size_t i = 0; i < gs.size(); ++i) pushColoured(out, kSportInkColour, gs[i]);
+    // ... and D, S or M before it, on the same line
+    const int tall = 80 * kSportLetterPercent / 100, wide = 40 * kSportLetterPercent / 100;
+    const std::vector<Shape> ls = gearShapes(letter, midX - gw / 2 - 8 - wide, kSportGearY + 80 * kSportGearPercent / 100 - tall, kSportLetterPercent);
+    for (size_t i = 0; i < ls.size(); ++i) pushColoured(out, kSportInkColour, ls[i]);
     // 6. horizontal divider and live driving mode label (only when driving.mode is known; no static text)
     const char* const label = driveModeLabel(driveMode);
     if (label && label[0]) {
         Shape div;
-        sportPt(div, midX - 52, 106); sportPt(div, midX + 52, 106);
-        sportPt(div, midX + 52, 108); sportPt(div, midX - 52, 108);
+        sportPt(div, midX - 50, kSportLineY); sportPt(div, midX + 50, kSportLineY);
+        sportPt(div, midX + 50, kSportLineY + 2); sportPt(div, midX - 50, kSportLineY + 2);
         pushColoured(out, kSportInkColour, div);
         int len = 0;
         while (label[len]) ++len;
         const int lw = 10, lh = 12, gap = 3, total = len * lw + (len - 1) * gap;
         for (int i = 0; i < len; ++i)
-            pushSportGlyph(out, kSportInkColour, label[i], midX - total / 2 + i * (lw + gap), 114, lw, lh);
+            pushSportGlyph(out, kSportInkColour, label[i], midX - total / 2 + i * (lw + gap), kSportModeY, lw, lh);
     }
     return out;
 }

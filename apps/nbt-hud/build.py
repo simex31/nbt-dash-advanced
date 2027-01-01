@@ -31,7 +31,7 @@ from layout import Layout, app_name  # noqa: E402
 def service(stage):
     most = ROOT / "platform/most-dsi"
     binary = stage / SERVICE
-    sources = [HERE / "main.cpp", most / "dsi_client.cpp", most / "most/client.cpp"]
+    sources = [HERE / "main.cpp", ROOT / "apps/nbt-dash/reader/most_link.cpp", most / "dsi_client.cpp", most / "most/client.cpp"]
     command = [qnx.tool("qcc"), *qnx.CXX_FLAGS, "-I" + most.as_posix(), "-I" + ROOT.as_posix(),
                *(s.as_posix() for s in sources), "-o", binary.as_posix(), "-lm"]
     subprocess.run(command, cwd=stage, check=True)

@@ -5,6 +5,7 @@
 //                            its startup guard let the plugin load. It waits 5 s, iDrive's start first, reads more
 //                            options from NbtHud/options, draws only while NbtHud/draw exists (the page's checkbox),
 //                            and runs until iDrive goes away, the app is switched off or a stop below
+//   nbt_hud --lever          as the plugin starts it too, with D, S or M ticked: asks the gearbox (lever_main.hpp)
 //   nbt_hud [--draw] [--guidance-active] [--get-rpm] [--max-rpm N] [--minutes N]
 //                            a run by hand over SSH, for a test: ends after --minutes (30)
 //
@@ -27,8 +28,11 @@
 // Threads: the DSI callback thread only copies messages into a fixed ring; the main thread runs the logic every
 // 20 ms; one sender thread makes the DSI sends (a DSI send has no timeout: docs/FINDINGS.md), 15 ms apart as
 // nbt_cluster does. The process ends with _exit(): DSI keeps its callbacks until then.
+#include "apps/nbt-hud/cluster_store.hpp"
 #include "apps/nbt-hud/draw_guard.hpp"
 #include "apps/nbt-hud/hud.hpp"
+#include "apps/nbt-hud/lever_main.hpp"
+#include "apps/nbt-dash/reader/most_link.hpp"
 #include "apps/nbt-hud/nav_log.hpp"
 #include "apps/nbt-hud/ram_files.h"
 #include "core/lock.hpp"
@@ -277,20 +281,25 @@ bool readLine(const char* path, std::string& out) {
     return true;
 }
 
+// the minor version of the MOST server to ask for (core/most_version.hpp)
+void setMinor(FileLog& log) {
+    if (getenv("NBT_MOST_MINOR")) return;
+    const char minor[2] = {char('0' + dash::kMostMinor), 0};
+    setenv("NBT_MOST_MINOR", minor, 1);
+    char line[32];
+    snprintf(line, sizeof line, "MOST server 4.%s", minor);
+    log.line(line);
+}
+
 // The MOST link, once: at the start of a run by hand, and in the service when the HUD rpm is first switched on
 bool openMost(FileLog& log) {
-    char line[160];
-    if (!getenv("NBT_MOST_MINOR")) {
-        const char minor[2] = {char('0' + dash::kMostMinor), 0};   // core/most_version.hpp
-        setenv("NBT_MOST_MINOR", minor, 1);
-        snprintf(line, sizeof line, "MOST server 4.%s", minor);
-        log.line(line);
-    }
+    setMinor(log);
     // listen: every Status of the Vehicle block, everything of the HUD terminal (to see the cluster's answers and who
-    // else draws). No Set, no notification request, nothing else is registered
+    // else draws), and the size a 6WA-extended gives the navigation when the guidance moves. No Set, no notification request, nothing else is registered
     if (!g_most.addLinkListener(&onLink, NULL) || !g_most.setTap(&onAny, NULL) ||
         !g_most.addRoute(hud::kVehicle, 0, most::kAny, hud::kOpStatus, &onMessage, NULL) ||
-        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL)) {
+        !g_most.addRoute(hud::kTerminal, most::kAny, most::kAny, most::kAny, &onMessage, NULL) ||
+        !g_most.addRoute(hud::kNavStd, most::kAny, hud::kNavSize, most::kAny, &onMessage, NULL)) {
         log.line("MOST routes could not be added");
         return false;
     }
@@ -308,13 +317,25 @@ void takeIn(bool on) {
     pthread_mutex_unlock(&g_mx);
 }
 
+// nbt_hud --lever
+int leverMain(int argc, char** argv) {
+    const int sink = open("/dev/null", O_WRONLY);
+    if (sink < 0 || dup2(sink, STDOUT_FILENO) < 0) return 3;
+    if (sink != STDOUT_FILENO) close(sink);
+    FileLog log(RAM3_NBTHUD_LEVER_LOG);
+    setMinor(log);
+    static dash::MostLink link("NBTHUD_LEVER");
+    _exit(hud::leverRun(argc, argv, link, log, &nowMs, g_signal));   // DSI keeps its callbacks until then
+}
+
 }
 
 int main(int argc, char** argv) {
     hud::Options o;
     std::string why;
     const bool service = argc == 2 && !strcmp(argv[1], "--service");
-    if (!service && !hud::parseOptions(argc, argv, o, why)) { fprintf(stderr, "nbt_hud: %s\n", why.c_str()); return 2; }
+    const bool lever = argc >= 2 && !strcmp(argv[1], "--lever");
+    if (!service && !lever && !hud::parseOptions(argc, argv, o, why)) { fprintf(stderr, "nbt_hud: %s\n", why.c_str()); return 2; }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = &onSignal;
@@ -322,6 +343,7 @@ int main(int argc, char** argv) {
     if (sigaction(SIGTERM, &sa, NULL) || sigaction(SIGINT, &sa, NULL)) return 3;
     signal(SIGHUP, SIG_IGN);            // started over SSH: the session may end first
     signal(SIGPIPE, SIG_IGN);
+    if (lever) return leverMain(argc, argv);
     dash::ReaderLock lock;
     if (!lock.take(kLockFile)) { fprintf(stderr, "nbt_hud: already running\n"); return 4; }
     unlink(kStopFile);
@@ -400,8 +422,15 @@ int main(int argc, char** argv) {
     QueueSink out;
     hud::App app(o, out, log);
     if (service) { app.setGuard(&guard); app.setGearGuard(&gearGuard); app.setDialGuard(&dialGuard); app.setSportGuard(&sportGuard); }
+    // which cluster this is: the last start's answer, and a fresh one before anything is drawn. A run by hand writes nothing
+    hud::DrawGuard* const guards[] = {&guard, &gearGuard, &dialGuard, &sportGuard};
+    hud::ClusterFile clusterFile(NBTHUD_HOME, NBTHUD_CLUSTER, NBTHUD_CLUSTER ".tmp", guards, 4, NBTHUD_DRAWN_BEFORE);
+    const hud::Cluster stored = hud::ClusterFile::load(NBTHUD_CLUSTER);
+    snprintf(line, sizeof line, "cluster at the last start: %s%s", stored.type ? hud::clusterKey(stored.type) : "not known", stored.slow ? ", on type 4" : "");
+    log.line(line);
+    app.recognise(stored, service && (guard.proven() || exists(NBTHUD_DRAWN_BEFORE)), service ? &clusterFile : 0);
     const long long start = nowMs(), end = o.minutes ? start + o.minutes * 60000LL : 0;
-    long long lastFiles = -1, lastGear = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
+    long long lastFiles = -1, lastGear = -1, lastLever = -1, lastStatus = -1, lastHealth = start, stoppedAt = -1;
     most::LinkState shownLink = most::kDetached;
     hud::World w;
     const char* stopWhy = 0;
@@ -410,6 +439,7 @@ int main(int argc, char** argv) {
     long long settled = 0;             // when a switch on has listened long enough to draw
     int shownCode = -1, shownConfirm = -1;
     hud::NavSeen navSeen;
+    hud::LeverAsk leverAsk(RAM3_NBTHUD_LEVER_ASK, RAM3_NBTHUD_LEVER_ASK ".tmp");
     bool rpmByHand = false;            // --max-rpm on a run by hand goes before the page's choice
     for (int i = 1; !service && i < argc; ++i) if (!strcmp(argv[i], "--max-rpm")) rpmByHand = true;
     for (;;) {
@@ -484,10 +514,24 @@ int main(int argc, char** argv) {
             const bool fresh = phoneGuides();
             w.navActive = navSeen.take(fresh, (long long)time(NULL), now);
         }
+        // D, S or M: what nbt_hud --lever was told, read and asked for only with the checkbox ticked
+        if (listening && (lastLever < 0 || now - lastLever >= 200)) {
+            lastLever = now;
+            w.leverOn = exists(NBTHUD_LEVER);
+            w.letter = 0;
+            if (w.leverOn) {
+                char text[96];
+                hud::smallFile(RAM3_NBTHUD_LEVER, text, sizeof text);
+                w.letter = hud::leverLetter(hud::parseLever(text), now);
+            }
+        }
         w.stop = stopWhy != 0;
         // a full queue took no more: without room the last rpm would stay in the HUD. Hidden already: those go out
         if (stopWhy && qFull && app.shown()) dropWaiting();
         app.step(w, now);
+        // the gearbox is asked only while this stands, and it goes in the same step in which the drawing ends
+        const bool ask = service && !stopWhy && w.leverOn && app.drawing() && app.wantsLever();
+        leverAsk.step(ask, now);
         // no mark, no drawing: the switch goes too, so the page does not stay ticked beside "Off"; ticked again, one more try
         if (service && app.guardFailed() && app.drawing()) {
             unlink(NBTHUD_DRAW);   // flash that took no mark may not take this either: off for now all the same

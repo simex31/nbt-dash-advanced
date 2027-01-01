@@ -85,8 +85,13 @@ class Both(unittest.TestCase):
         self.assertTrue(Path(self.hud.home, "draw").exists())
         Path(self.hud.home, "bar-ack").write_text("1\n")              # HUD settings > Config: kept too
         Path(self.hud.home, "bar-rpm").write_text("6000\n")
+        self.assertFalse(Path(self.hud.home, "lever").exists())       # D, S or M: off after an install, kept once ticked
+        Path(self.hud.home, "lever").write_text("1\n")
+        Path(self.hud.home, "cluster").write_text("6wa-full area15\n")  # which cluster the car has does not change with an update
         self.act("install", self.hud_car, self.hud_build)
         self.assertTrue(Path(self.hud.home, "bar-ack").exists())
+        self.assertTrue(Path(self.hud.home, "lever").exists())
+        self.assertEqual(Path(self.hud.home, "cluster").read_text(), "6wa-full area15\n")
         self.assertEqual(Path(self.hud.home, "bar-rpm").read_text(), "6000\n")
         self.act("hud-off", self.hud_car)
         self.assertFalse(Path(self.hud.home, "draw").exists())
@@ -106,9 +111,31 @@ class Both(unittest.TestCase):
         Path(self.hud.home, "options").write_text("--get-rpm\n")
         Path(self.hud.home, "gear").write_text("B\n")
         Path(self.hud.home, "bar-4000").write_text("1\n")
+        Path(self.hud.home, "cluster.tmp").write_text("6wa")
         Path(self.hud.home, "bar-rpm.tmp").write_text("6")            # the power went while a choice was written
         self.assertEqual(self.act("uninstall", self.hud_car), "removed")
         self.assertFalse(Path(self.hud.home).exists())
+
+    def test_update_from_before_the_clusters_were_asked(self):
+        home = Path(self.hud.home)
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())            # a fresh install knows nothing of this car
+        (home / "draw-attempt").write_text("1\n")                     # an older version that never proved itself
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())
+        (home / "draw-proven").write_text("1\n")                      # 0.7.3 had drawn here
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertTrue((home / "drawn-before").exists())
+        self.assertFalse((home / "draw-proven").exists())             # the new build proves itself all the same
+        self.act("install", self.hud_car, self.hud_build)             # and once more before the cluster answered
+        self.assertTrue((home / "drawn-before").exists())
+        (home / "drawn-before").unlink()                              # the service, once it knows the cluster
+        (home / "cluster").write_text("6wb\n")
+        (home / "draw-proven").write_text("1\n")
+        self.act("install", self.hud_car, self.hud_build)
+        self.assertFalse((home / "drawn-before").exists())
+        self.act("uninstall", self.hud_car)
+        self.assertFalse(home.exists())
 
     def test_actions_of_the_other_app_are_refused(self):
         with self.assertRaises(nbtdash.Stop):

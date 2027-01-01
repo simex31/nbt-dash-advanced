@@ -13,13 +13,14 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 - **NBT Dash**: a dashboard and an engine and gearbox fault code reader. It asks the control units which they are and
   loads the matching values, so one app covers N47, N57, B47, N55, N20, V8 and M engines. It only reads.
-- **NBT HUD**: the engine speed in the head-up display, as a number with BMW's distance bar, for cars with the 6WA
-  cluster and the colour HUD.
+- **NBT HUD**: the engine speed, the gear and the driving mode in BMW's own head-up display. It finds out which
+  instrument cluster the car has (6WA-full, 6WA-extended or 6WB).
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.7.3](../../releases/tag/v0.7.3). NBT Dash 0.2.0 and NBT HUD
-> 0.5.3 have run in one car, a 2014 X5 30d (F15); what later versions add has not been tried in a car. Other cars and engines have not been tested. Use it at your own risk.
+> **Status: pre-release.** The current release is [0.8.0](../../releases/tag/v0.8.0). NBT Dash 0.2.0 and NBT HUD
+> 0.5.3 have run in one car, a 2014 X5 30d (F15) with a 6WA-full cluster; what later versions add has not been tried in a car. Other cars,
+> engines and clusters have not been tested. Use it at your own risk.
 
 ## Screenshots
 
@@ -63,7 +64,7 @@ values and fault codes are made up.
 
 ![Illustration of Sport over the road: the speed limit, 68 km/h, the rev band at 3000 rpm, gear 3 and SPORT+](docs/images/hud-sport.webp)
 
-*Illustration of Sport, the newest option. It has not been tried in a car yet.*
+*Illustration of Sport as it was before 0.8.0; it is smaller now. It has not been tried in a car yet.*
 
 | Off, as after a fresh install | Showing the engine speed * |
 |---|---|
@@ -124,7 +125,7 @@ The controller's **OPTION** button opens the settings: which values are shown, t
 Developer page with the reader's log and a head unit reboot.
 
 **NBT HUD** has a checkbox that switches the HUD rpm on and off, and a line with its state. HUD settings, below
-them, has the gear display and the bar's range. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
+them, has the gear display, the bar's range and which cluster was recognised. See [apps/nbt-hud/README.md](apps/nbt-hud/README.md).
 
 **Fault codes on the laptop:** `python installer/nbtdash.py faults` prints the last scan with descriptions. It reads the
 head unit's RAM, so nothing is sent to a control unit.
@@ -136,8 +137,9 @@ head unit's RAM, so nothing is sent to a control unit.
 - **Read only.** NBT Dash can only send `22` (read identifier), `19 02` (read fault codes), `01` (standard OBD-II
   values) and the two `2C F303` requests that define a dynamic read. Everything else, clearing fault codes included, is
   refused in one place (`core/tunnel.hpp`) and tested.
-- **NBT HUD sends nothing and reads nothing from the car while the HUD rpm is off.** Switched on, it writes only the HUD's navigation fields and steps
-  aside when the phone or iDrive guides.
+- **NBT HUD sends nothing and reads nothing from the car while the HUD rpm is off**, its gearbox reader included. Switched on, it asks the cluster which one it is, writes
+  only the HUD's navigation fields and steps aside when the phone or iDrive guides. With "D, S or M" ticked, off at first, it also
+  sends the gearbox two kinds of `22` request.
 - **Startup guard.** If a first start does not last 2 minutes, or iDrive restarts within the same boot, the app is
   switched off at the next load. This stops a restart loop.
 - **Checked commands.** The installer refuses any command that would change something outside the app's own places.
@@ -152,6 +154,7 @@ Needs a C++11 compiler (g++ or clang++) and Python 3 with Pillow; no car and no 
 tools/run_tests.sh           # all PC tests
 tools/preview.sh f15-30d     # the reader against a simulated car: f10-520d, f30-328i, f15-50i, unknown
 tools/hu_preview.sh          # both apps' head unit pages, drawn to build/preview/
+tools/hud_preview.sh         # NBT HUD's layouts on each kind of head-up display
 ```
 
 ## Repository

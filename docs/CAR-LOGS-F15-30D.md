@@ -106,7 +106,11 @@ starts in; it was not compared with the car's display yet.
 **D, S or M.** Not found. iDrive's list of car values (in its program `HmiMain3D`) has `driving.gear` and nothing for the
 lever, and iDrive hands the gear on as the car sends it, one byte. No drive with the lever in S is noted, so it is open
 whether another message on MOST changes with it. To find out: tick Navigation log and move the lever from D to S and back
-a few times, some seconds each.
+a few times, some seconds each. Since 0.8.0 NBT HUD can ask the gearbox instead
+([FINDINGS.md](FINDINGS.md#d-s-or-m)); this car's answer is open.
+
+**The cluster.** At all six starts of 2026-12-17 that the eight saved log sets hold (several sets repeat a start), its function list was the same and
+ended in `00 C0 70`, and it refused area 17 with error 9 after 3.22 to 3.23 s (nbt_cluster's logs): a 6WA-full.
 
 ## MOST and the HUD
 

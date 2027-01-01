@@ -46,8 +46,12 @@ fi
 # nbt-hud: its logic against a pretend car and cluster, then its real MOST build compiled and linked on this PC
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hud.cpp -o "$out/test_hud"
 "$out/test_hud"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. tests/test_hud_cluster.cpp -o "$out/test_hud_cluster"
+"$out/test_hud_cluster"
+"$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi tests/test_hud_lever.cpp -o "$out/test_hud_lever"
+"$out/test_hud_lever"
 "$CXX" -std=gnu++98 -Wall -Wextra -Werror -I. -Iplatform/most-dsi -c apps/nbt-hud/main.cpp -o "$out/hud_main.o"
-"$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" platform/most-dsi/most/client.cpp \
+"$CXX" -std=gnu++98 -I. -Iplatform/most-dsi "$out/hud_main.o" "$out/most_link.o" platform/most-dsi/most/client.cpp \
     platform/most-dsi/dsi_client.cpp -ldl -lpthread -o "$out/nbt_hud_most"
 "$CXX" -std=gnu++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Wno-missing-field-initializers -I. \
     tests/test_hud_page_host.cpp -lpthread -o "$out/test_hud_page_host"
@@ -61,6 +65,8 @@ if python3 -c "import PIL" 2>/dev/null; then
 fi
 python3 -B tests/test_hud_install.py > "$out/hud_install.log" 2>&1 || { cat "$out/hud_install.log"; exit 1; }
 echo "nbt-hud install tests passed"
+python3 -B tests/test_hud_lever_process.py > "$out/hud_lever.log" 2>&1 || { cat "$out/hud_lever.log"; exit 1; }
+echo "gearbox reader process tests passed ($(grep -o "^Ran [0-9]* tests" "$out/hud_lever.log"))"
 python3 -B tests/test_installer.py > "$out/installer.log" 2>&1 || { cat "$out/installer.log"; exit 1; }
 python3 -B tests/test_app.py > "$out/app.log" 2>&1 || { cat "$out/app.log"; exit 1; }
 python3 -B tests/test_reboot.py > "$out/reboot.log" 2>&1 || { cat "$out/reboot.log"; exit 1; }

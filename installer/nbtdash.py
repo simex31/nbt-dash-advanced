@@ -112,9 +112,9 @@ NBT_DASH = App("nbt-dash", "NBT Dash", "NbtDash", "nbtdash", "disable_nbtdash.tx
                (("Page log", "-page.log"), ("Reader log", "-reader.log"), ("Reader output", "-reader.out")),
                "Vehicle information > NBT Dash", own_files=("settings",))
 NBT_HUD = App("nbt-hud", "NBT HUD", "NbtHud", "nbthud", "disable_nbthud.txt",
-              (("Page log", "-page.log"), ("Service log", ".log"), ("Navigation log", "-nav.log"), ("Service output", ".out"),
+              (("Page log", "-page.log"), ("Service log", ".log"), ("Navigation log", "-nav.log"), ("Lever log", "-lever.log"), ("Service output", ".out"),
                ("Status", "-status")),
-              "Vehicle information > NBT HUD", own_files=("draw", "options", "bar-ack", "gear", "bar-rpm", "bar-4000"),
+              "Vehicle information > NBT HUD", own_files=("draw", "options", "bar-ack", "gear", "bar-rpm", "bar-4000", "cluster", "lever", "drawn-before"),
               extra=["The HUD rpm starts switched off. Switch it on with the checkbox on the NBT HUD page, or "
                      "'hud-on' here.",
                      "The first time it draws, keep the engine running for 2 minutes: a drawing that ends sooner (the "
@@ -870,6 +870,11 @@ def install(car, payload, assume, need_qnx=True):
             print(f"  [ok] {name} removed: no longer part of the app")
     except Stop as e:
         raise Stop(f"{e}\nThe app stays switched off (not armed), so it will not start.")
+    # NBT HUD before 0.8.0 asked no cluster what it is and proved its drawing on the 6WA-full's fields. The proof goes, as for every
+    # new build; that this car was drawn on so stays, for a start at which the cluster does not answer
+    if "draw-proven" in car.l.app.proofs and car.test("-e", posixpath.join(car.l.home, "draw-proven")) \
+            and not car.test("-e", posixpath.join(car.l.home, "cluster")):
+        car.write("drawn-before", b"1\n")
     for name in GUARD_FILES + car.l.app.proofs:
         car.remove(name)
         car.remove(name + ".tmp")
