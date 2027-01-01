@@ -824,8 +824,8 @@ void sport() {
                         const hud::Shape& s = shapes[i].shape;
                         CHECK(s.size() >= 3 && s.size() <= size_t(hud::kShapePoints));
                         if (gi == 0 || lit == 0) CHECK(simple(s));
-                        for (size_t p = 0; p < s.size(); ++p)
-                            CHECK(s[p].x >= 0 && s[p].x < 207 && s[p].y >= 0 && s[p].y < 152);
+                        for (size_t p = 0; p < s.size(); ++p)          // what a HUD shows of the area
+                            CHECK(s[p].x >= 24 && s[p].x <= 144 && s[p].y >= 0 && s[p].y <= 113);
                     }
                     CHECK(hasTrack && hasInk && hasFill == (lit > 0));
                 }
