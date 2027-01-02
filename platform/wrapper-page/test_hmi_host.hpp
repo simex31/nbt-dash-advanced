@@ -71,6 +71,7 @@ void PluginApp::cdsGetPropertyAsync(BasicString<char>& name, const CdsDelegate& 
     unsigned i = 0;
     while (i < subscriptions && strcmp(properties[i].name, name.data())) ++i;
     assert(i < subscriptions && properties[i].handler.object == delegate.object);
+    properties[i].handler = delegate;     // as libAppFramework.A.so: one handler for each property, the last one given
     ++properties[i].gets;
     if (!strcmp(name.data(), "engine.RPMSpeed")) ++requests;
     if (!strcmp(name.data(), "driving.speedActual")) ++speedRequests;

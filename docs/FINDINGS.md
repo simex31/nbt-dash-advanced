@@ -109,20 +109,22 @@ in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md)). "PR 462" is EimisM's work on a 2
 
 | Finding | Tag | What NBT HUD does |
 |---|---|---|
-| iDrive tells `driving.gear` only when it changes: subscribed in P, the first value came 32 s later with the shift to D | CAR: F15 | the page asks for the current gear until it knows one, up to 60 times, tested; the answer is not yet seen in a car |
+| iDrive tells `driving.gear` only when it changes: subscribed in P, the first value came 32 s later with the shift to D | CAR: F15 | the page asks for the current gear until it knows one, up to 60 times, tested. A 6WB car answered after 0.6 s |
+| iDrive keeps one handler for each property: `cdsGetPropertyAsync` and `cdsAddPropertyChangedEventHandler` write the same map, so a Get's handler also gets every later change | CODE: `libAppFramework.A.so` | from 0.5.5 to 0.8.1 the Get's handler took no second value, and the HUD stayed at P in a 6WB car. Both use one handler now, tested. The mode had the same fault from 0.7.0 |
 | The engine speed comes 45 ms after the page's subscription, and the cluster confirms within 0.25 s, 36 s after the head unit's start | CAR: F15 | the service waits 5 s instead of 20 s, about 25 s after the head unit's start; not yet seen in a car |
 | Whether the cluster takes commands that early is not known | open | refused before anything was confirmed: tried again 3 times. A late first answer: the label and the gear are sent again, tested |
 
 ## Which cluster
 
 Known from nbt-aacp (`cluster_detect.hpp`, `nbt_cluster.cpp` and its discussions) and, for the 6WA-full, from six starts of this
-project's F15 on 2026-12-17. NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp`) has not run in a car.
+project's F15 on 2026-12-17. NBT HUD's own recognition (`apps/nbt-hud/cluster.hpp`) has run in one car, a 6WB
+([CAR-LOGS-6WB.md](CAR-LOGS-6WB.md)).
 
 | Finding | Tag | What NBT HUD does |
 |---|---|---|
 | The function list (82/00 function 000) ends in a range from C00 on a 6WA-full, C03 on a 6WA-extended without a HUD, C01 on one with a HUD and on a 6WB | CAR: F15 and others | asked first, tested |
 | Area 17 has a size on a 6WB and is refused on a 6WA. The F15 took 3.2 s for it on transmission type 4 | CAR: F15 and others | asked when the list says C01; two Errors or three ErrorAcks are a no, tested |
-| A 6WB's HUD is a terminal of its own, 82/02, with its own size of area 17. A retrofit without one answers with the cluster's own size | CAR: nbt-aacp | the same size or no answer: no HUD, tested |
+| A 6WB's HUD is a terminal of its own, 82/02, with its own size of area 17. A retrofit without one answers with the cluster's own size | CAR: nbt-aacp; 309 x 330 and 292 x 185 in this project's 6WB car | the same size or no answer: no HUD, tested |
 | Area 15 is 286 x 150 on a 6WA-full. Some refuse it at one start and give it at another | CAR: F15, two F10 | asked up to five times while it draws; only its size proves something, tested |
 | A 2014 F15 made for China has the 6WA-full's list, refuses 10, 0D and 13 and uses the 6WA-extended's fields, with the bar on 0B | CAR: one owner | changes over when all three are refused and area 15 is not proven, tested |
 | The cluster answers at 0102 in an F25 and an F26; in the F26 another instrument at 0101 says "no such block" | CAR: nbt-aacp | both are asked, tested |
@@ -130,7 +132,8 @@ project's F15 on 2026-12-17. NBT HUD's own recognition (`apps/nbt-hud/cluster.hp
 | A cluster can still sleep when the head unit starts | CAR: an F25 | asked again with growing pauses, tested |
 | State word C01: 0x4000 the HUD is on; 0x0004 the guidance is in the cluster, unless 0x0001 is set | CAR: 6WA-extended, 6WB | believed there. What a 6WA-full answers when asked is not known: there no answer stops the drawing, only an "off" it tells by itself after an "on", tested |
 | A 6WA-extended's fields move with the guidance. An F33 tells only the new size (52/00 CFF), no new word | CAR: nbt-aacp | the newer of both counts; nothing is drawn in the cluster, tested |
-| A 6WB's HUD shows each shape as it arrives | CAR: F11 | drawn into the area of 1F and 20 that is not seen, tested. That 20 stands in the same place as 1F is taken from its size |
+| A 6WB's HUD shows each shape as it arrives | CAR: F11 | drawn into the area of 1F and 20 that is not seen, tested. That 20 stands in the same place as 1F is taken from its size: both 176 x 116 in the 6WB car |
+| A 6WB refuses the bar without confirmation too (error 04) | CAR: 6WB | every command asks for one, also the bar sent while hiding, tested |
 | A 6WB HUD's texts reach into the top 28 percent of area 1F | CAR: F10 | the gear and the dial stay below it |
 | 04 is white on all of them. The other colour numbers were read on a 6WA-full | CAR: nbt-aacp, PR 462 | Sport has one colour on the other two |
 
@@ -189,6 +192,7 @@ Looked for with the navigation log on the F15, 2026-12-30, 15 minutes, nothing l
 9. Does a phone's route take over the HUD at once? Nobody else drew on the drive of 2026-12-30.
 10. Does the gearbox of the F15 answer `22 DA27` and `22 4423`, and do the values match the cluster in D, S and M?
 11. What does the F15's cluster answer when asked for its state word C01, with the HUD on and off?
-12. Do the 6WA-extended's and the 6WB's HUD show what NBT HUD draws, whole and clear of BMW's texts? Needs an owner's photo.
+12. Do the 6WA-extended's and the 6WB's HUD show what NBT HUD draws, whole and clear of BMW's texts? A 6WB's shows it; whether whole needs a photo.
+13. Does a 6WB's HUD show each new gear when it changes between 1F and 20?
 
-What the first test car answered is in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md).
+What the cars answered is in [CAR-LOGS-F15-30D.md](CAR-LOGS-F15-30D.md) and [CAR-LOGS-6WB.md](CAR-LOGS-6WB.md).

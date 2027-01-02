@@ -282,7 +282,10 @@ private:
     }
     // iDrive tells changes only: a P or Comfort that stood before the subscription would otherwise wait for the first
     // change. So both driving.gear and driving.mode are asked for with a read-only Get until known: every 2 s, after
-    // 15 times every 10 s, at most 60 times (8 minutes)
+    // 15 times every 10 s, at most 60 times (8 minutes).
+    // iDrive keeps one handler for each property, and a Get's takes the place of the subscription's (libAppFramework.A.so:
+    // both write the same map). So a Get hands over the change handler itself: with one of its own, which took no second
+    // value, the HUD stayed at P (a 6WB car, 0.8.0)
     void askGear(bmw::PluginApp& page) {
         const bool needGear = !hud::gearLetter(gear_) && gearAsks_ < unsigned(kGearAsks);
         const bool needMode = !hud::driveModeLabel(mode_) && modeAsks_ < unsigned(kGearAsks);
@@ -290,13 +293,13 @@ private:
         if (needGear) {
             if (!gearAsks_++) note("CDS driving.gear asked for");
             bmw::BasicString<char> name("driving.gear");
-            const bmw::CdsDelegate handler = {this, gearAnswered};
+            const bmw::CdsDelegate handler = {this, gearChanged};
             page.cdsGetPropertyAsync(name, handler);
         }
         if (needMode) {
             if (!modeAsks_++) note("CDS driving.mode asked for");
             bmw::BasicString<char> name("driving.mode");
-            const bmw::CdsDelegate handler = {this, modeAnswered};
+            const bmw::CdsDelegate handler = {this, modeChanged};
             page.cdsGetPropertyAsync(name, handler);
         }
         const unsigned asks = needGear && needMode ? (gearAsks_ < modeAsks_ ? gearAsks_ : modeAsks_) : (needGear ? gearAsks_ : modeAsks_);
@@ -305,6 +308,7 @@ private:
     // the service reads the engine speed itself, ten times a second
     static bool rpmChanged(void*, const bmw::BasicString<unsigned short>&) { return true; }
 
+    // -1: the message does not name it at all
     static int parseField(const bmw::BasicString<unsigned short>& value, const char* key) {
         const unsigned short* p = value.data();
         char text[96];
@@ -312,7 +316,7 @@ private:
         while (p && p[len] && len < sizeof text - 1) { text[len] = p[len] < 0x80 ? char(p[len]) : '?'; ++len; }
         text[len] = 0;
         const char* at = strstr(text, key);
-        if (!at) return 0;
+        if (!at) return -1;
         at += strlen(key);
         while (*at == ' ' || *at == '"') ++at;
         int number = 0;
@@ -323,7 +327,11 @@ private:
     // {"gear":6} to the small RAM file the service reads, whole or not at all
     static bool gearChanged(void* object, const bmw::BasicString<unsigned short>& value) {
         HudScreen& s = *static_cast<HudScreen*>(object);
-        const int number = parseField(value, "\"gear\":");
+        int number = parseField(value, "\"gear\":");
+        if (number < 0) {                    // perhaps a late answer to askGear: it takes no known gear away
+            if (hud::gearLetter(s.gear_)) return true;
+            number = 0;
+        }
         if (number == s.gear_) return true;
         if (s.gear_ < 0) note("CDS driving.gear answers");
         s.gear_ = number;
@@ -333,15 +341,14 @@ private:
         return true;
     }
 
-    // the answer to askGear; a late one, perhaps without a gear, must not replace what a change told meanwhile
-    static bool gearAnswered(void* object, const bmw::BasicString<unsigned short>& value) {
-        return hud::gearLetter(static_cast<HudScreen*>(object)->gear_) ? true : gearChanged(object, value);
-    }
-
     // {"mode":4} to the small RAM file the service reads, whole or not at all
     static bool modeChanged(void* object, const bmw::BasicString<unsigned short>& value) {
         HudScreen& s = *static_cast<HudScreen*>(object);
-        const int number = parseField(value, "\"mode\":");
+        int number = parseField(value, "\"mode\":");
+        if (number < 0) {
+            if (hud::driveModeLabel(s.mode_)) return true;
+            number = 0;
+        }
         if (number == s.mode_) return true;
         if (s.mode_ < 0) note("CDS driving.mode answers");
         s.mode_ = number;
@@ -349,11 +356,6 @@ private:
         const int n = snprintf(text, sizeof text, "%d\n", number);
         publish(NBTHUD_PAGE_MODE_NOW, NBTHUD_PAGE_MODE_NOW ".tmp", text, unsigned(n));
         return true;
-    }
-
-    // the answer to askGear for driving.mode; a late one must not overwrite a known mode
-    static bool modeAnswered(void* object, const bmw::BasicString<unsigned short>& value) {
-        return hud::driveModeLabel(static_cast<HudScreen*>(object)->mode_) ? true : modeChanged(object, value);
     }
 
     static void run(void* owner, unsigned job) {

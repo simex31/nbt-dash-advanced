@@ -47,7 +47,7 @@ F36).
 |---|---|---|
 | 6WA-full | F10, F11, F15, F25 | car: NBT HUD 0.5.3 on an F15 |
 | 6WA-extended with a HUD | F30, F31, F34, F36, F82 | code: fields from nbt-aacp, which shows arrows there |
-| 6WB with a HUD | F07, F10, F11 | code: the same |
+| 6WB with a HUD | F07, F10, F11 | car: NBT HUD 0.8.0, parked ([logs](CAR-LOGS-6WB.md)) |
 | the F15 made for China | one | code: field numbers from its owner |
 
 NBT HUD finds out by itself which one it is; see [its README](../apps/nbt-hud/README.md#which-cluster).

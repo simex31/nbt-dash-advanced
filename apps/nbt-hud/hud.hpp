@@ -1121,7 +1121,7 @@ private:
         int w = kPlaneW, h = kPlaneH;
         rec_.planeSize(w, h);
         if (w != planeW_ || h != planeH_ || rec_.planePair() != planePair_) {
-            if (shown_ && cluster_.type == k6wb) hide(now);
+            if (drawn_ && cluster_.type == k6wb) hide(now);  // the texts and the bar do not stand in these areas
             planeW_ = w; planeH_ = h; planePair_ = rec_.planePair();
         }
         if (!hasHud(c.type)) return kWhyNoHud;
@@ -1679,6 +1679,7 @@ private:
     // again: shown anew at once, so the guidance stays active
     void hide(long long now, bool again = false) {
         const uint16_t k = term_.kombi();
+        chooseForm();                                // update() may not have come to it: a 6WB refused this bar (error 04)
         if (cluster_.type == k6wb) send(visible(k, l_->area, false), now);   // as BMW's controller: the frame first
         number(l_->dist, "", now);
         number(l_->unit, "", now);

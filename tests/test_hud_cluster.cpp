@@ -193,6 +193,29 @@ void stateWordRefused() {
     }
 }
 
+// A 6WB known from the last start is drawn 1.5 s after the first question, maybe before its last answer, which says that 20 is as
+// large as 1F (a car's log of 2027-01-02): nothing stands in them yet, so nothing is hidden and shown anew for that
+void drawnBeforeKnown() {
+    unsigned before = 0;
+    for (int ms = 260; ms <= 420; ms += 20) {
+        Lines log; Kombi k = wb(true); k.ms0 = ms; Car car(k); car.slowBus = true;
+        hud::App a(on('B'), car, log); a.recognise(hud::Cluster(hud::k6wb), true, 0);
+        car.world.gear = 3;
+        for (int i = 0; i < 400 && a.state() != hud::App::kDrawing; ++i) car.drive(a, 20);
+        before += !a.recogniser().known();
+        car.drive(a, 10000);
+        CHECK(a.recogniser().known() && a.gearDrawn() && !log.has("HUD fields hidden") && !log.has("refused"));
+    }
+    CHECK(before);
+    // hidden before the first bar went out, the fields still waiting on the bus: that bar asks for a confirmation too
+    Lines log; Car car(wb(true)); car.slowBus = true; hud::App a(on(), car, log); a.recognise(hud::Cluster(hud::k6wb), true, 0);
+    for (int i = 0; i < 400 && a.state() != hud::App::kDrawing; ++i) car.drive(a, 20);
+    CHECK(!car.count(0x227));
+    a.setDraw(false); car.drive(a, 5000);
+    CHECK(car.count(0x227) == 1 && !car.shown(0x17) && !log.has("without confirmation"));
+    for (size_t i = 0; i < car.sent.size(); ++i) CHECK(car.sent[i].op != hud::kOpStart);
+}
+
 // a list that is empty, cut or unknown is no answer: asked again; the stored type is used meanwhile, and stays when it never clears
 void oddLists() {
     for (int kind = 0; kind < 6; ++kind) {
@@ -722,6 +745,7 @@ int main() {
     askedWordNeverStops();
     offOverAnIgnition();
     stateWordRefused();
+    drawnBeforeKnown();
     oddLists();
     noStateWordAlone();
     handsOver();

@@ -160,8 +160,12 @@ int main() {
     runSide();                                   // the look that was on its way: both known now, no more asking
     for (unsigned i = 0; i < 25; ++i) usleep(2000);
     assert(!side.load() && bmw::properties[0].gets == 3 && bmw::properties[1].gets == 3);
-    gearIs(sixth, "10\n"); gearIs(error, "0\n");
-    modeIs(comfortMode, "2\n"); modeIs(error, "0\n");
+    // changes after the answer: the Get's handler has taken the subscription's place. A late empty answer takes nothing away,
+    // a 0 does (the ignition off)
+    static const unsigned short noGear[] = {'{','"','g','e','a','r','"',':','0','}',0};
+    static const unsigned short noMode[] = {'{','"','m','o','d','e','"',':','0','}',0};
+    gearIs(sixth, "10\n"); gearIs(error, "10\n"); gearIs(noGear, "0\n"); gearIs(third, "7\n");
+    modeIs(comfortMode, "2\n"); modeIs(error, "2\n"); modeIs(noMode, "0\n"); modeIs(sportMode, "4\n");
     simulated_ms = 4100;
     bmw::setFocus(true);
     tick(4);

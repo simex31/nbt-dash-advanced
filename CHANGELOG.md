@@ -3,6 +3,21 @@
 Versions are `major.minor.patch`: major for changes that need your attention when updating, minor for new features,
 patch for fixes.
 
+## 0.8.2 - 2027-01-02
+
+The gear in the HUD no longer stays at P. Tested on a PC and in the emulator, not tried in a car yet.
+
+### NBT HUD
+
+- The gear and the driving mode follow every change again. Since 0.5.5 the gear, and since 0.7.0 the mode, could stay at the
+  first value after a start, in every layout and on every cluster
+- 6WB: the HUD's fields are no longer hidden and shown again right after the first drawing
+- 6WB: the bar is never sent without confirmation, which the cluster refused once at the start
+
+### Documentation
+
+- docs/CAR-LOGS-6WB.md: what the logs of the first car with a 6WB show. 0.8.0 recognised it and drew into its HUD
+
 ## 0.8.1 - 2027-01-01
 
 NBT HUD's menu in a new order. Tested on a PC and in the emulator, not tried in a car yet.

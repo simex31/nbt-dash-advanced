@@ -13,7 +13,7 @@
 // A cluster that refuses transmission type 0 (error 41, or FFFF for a state word) gets everything on type 4.
 //
 // The values come from nbt_cluster (cluster_detect.hpp, its layouts and its 6WB code) and from the notes of the cars'
-// owners; the code is nbt-hud's own. Only the 6WA-full was tried with nbt-hud in a car.
+// owners; the code is nbt-hud's own. nbt-hud was tried in a car on the 6WA-full and, parked, on a 6WB.
 #ifndef APPS_NBT_HUD_CLUSTER_HPP
 #define APPS_NBT_HUD_CLUSTER_HPP
 

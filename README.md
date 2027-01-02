@@ -18,9 +18,9 @@ Two apps for **F-series BMWs with the original NBT head unit** (iDrive 4), with 
 
 Not for NBT Evo, CIC or later iDrive.
 
-> **Status: pre-release.** The current release is [0.8.1](../../releases/tag/v0.8.1). NBT Dash 0.2.0 and NBT HUD
-> 0.5.3 have run in one car, a 2014 X5 30d (F15) with a 6WA-full cluster; what later versions add has not been tried in a car. Other cars,
-> engines and clusters have not been tested. Use it at your own risk.
+> **Status: pre-release.** The current release is [0.8.2](../../releases/tag/v0.8.2). NBT Dash 0.2.0 and NBT HUD
+> 0.5.3 have run in a 2014 X5 30d (F15) with a 6WA-full cluster, and NBT HUD 0.8.0 in a car with a 6WB, parked. What else later versions
+> add has not been tried in a car. Other cars, engines and clusters have not been tested. Use it at your own risk.
 
 ## Screenshots
 
@@ -176,6 +176,7 @@ tools/hud_preview.sh         # NBT HUD's layouts on each kind of head-up display
 | [DESIGN.md](docs/DESIGN.md) | how the apps read the car, and the rules they follow |
 | [FINDINGS.md](docs/FINDINGS.md) | known failure modes on the NBT and the guard against each |
 | [CAR-LOGS-F15-30D.md](docs/CAR-LOGS-F15-30D.md) | what the logs of the first test car show |
+| [CAR-LOGS-6WB.md](docs/CAR-LOGS-6WB.md) | what the logs of the first car with a 6WB cluster show |
 | [BUILD.md](docs/BUILD.md) | building the apps and making a release |
 | [EMULATOR.md](docs/EMULATOR.md) | running both apps in the original iDrive on a PC |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each version |

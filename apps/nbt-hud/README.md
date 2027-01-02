@@ -43,7 +43,7 @@ in three lines: the cluster, what it looks like, and its HUD.
 | 6WA-full | one display under both dials | yes | yes, one F15 (release 0.5.3) |
 | 6WA-full China | the same, with other HUD fields | yes | no |
 | 6WA-extended with a HUD | the display on the right | yes | **no** |
-| 6WB with a HUD | the whole cluster one display | yes | **no** |
+| 6WB with a HUD | the whole cluster one display | yes | one car, parked in P, layout Large (release 0.8.0) |
 | 6WA-extended or 6WB without a HUD | | no: "No HUD in this car" | |
 | basic, or no answer | | no: "Cluster not recognised" | |
 
@@ -204,7 +204,7 @@ Over SSH: `cat /fs/ram3/nbthud.log` and `cat /fs/ram3/nbthud-status`.
 
 ## Known limits
 
-- The 6WA-extended, the 6WB and D, S or M have not been tried in a car.
+- The 6WA-extended and D, S or M have not been tried in a car. The 6WB was, but [only parked](../../docs/CAR-LOGS-6WB.md).
 - Sport is drawn in one colour on those two: only the HUD's white is known there.
 - Three F25 and one F10 take commands only on MOST transmission type 4. They get them so, once a second at most.
 - With "Bar with confirmation" ticked, or on a cluster that takes the bar only so, a CarPlay route's arrows can come up to
